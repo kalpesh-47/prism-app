@@ -1005,7 +1005,7 @@ function pushFall() {
 const SP_BINS = 12 * SAL_RES;
 const spFold = new Float32Array(SP_BINS);
 const spLayer = document.createElement('canvas'), spctx = spLayer.getContext('2d');
-let spRows = null, spCol = null, spScroll = 0, spRef = 60;
+let spRows = null, spCol = null, spScroll = 0, spRef = 60, spDbRef = -140;
 function buildSpec() {
   const lw = Math.max(1, Math.round(W - GUT - 8)), lh = Math.max(1, Math.round(H));
   spLayer.width = lw; spLayer.height = lh;
@@ -1045,9 +1045,13 @@ function pushSpec(dt) {
     for (let j = 0; j < SP_BINS; j++) if (spFold[j] > peak) peak = spFold[j];
   }
   // Brightness is relative to a slowly falling reference, and scaled by how far the sound
-  // is above the noise gate, so quiet sound stays dim instead of being boosted.
+  // is above the noise gate compared with the loudest recent sound. Phone microphones
+  // (iPhone especially, with auto gain off) give much quieter input than a PC, so a fixed
+  // dB scale left the picture dim there; a 10 dB minimum span keeps faint noise dim.
   spRef = Math.max(60, peak, spRef * Math.pow(0.5, dt / 1.5));
-  const gain = salN > 0 ? clamp((voiceDb - S.gate) / 20, 0, 1) : 0;
+  spDbRef = Math.max(voiceDb, spDbRef - 6 * dt); // falls 6 dB per second after a loud sound
+  const span = clamp(spDbRef - S.gate, 10, 20);
+  const gain = salN > 0 ? clamp((voiceDb - S.gate) / span, 0, 1) : 0;
   const d = spCol.data, pos = spRows.pos, rgb = spRows.rgb;
   for (let y = 0; y < lh; y++) {
     let t = 0;
