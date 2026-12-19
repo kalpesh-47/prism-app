@@ -1,0 +1,2214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Prism">
+<meta name="theme-color" content="#07080c">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Prism Tuner</title>
+<style>
+/* Layout: one full-screen instrument — header, five swipeable canvas panels, tab bar.
+   Notes are coloured around the circle of fifths, so related keys share neighbouring hues. */
+:root {
+  --bg: #07080c;
+  --surface: #10131b;
+  --surface-2: #181c28;
+  --line: rgba(190, 200, 235, 0.14);
+  --fg: #eef1fa;
+  --muted: #8c94ad;
+  --accent: #ffd36e;
+  --good: #5ef0a2;
+  --off: #ff9a62;
+  --danger: #ff7a8a;
+  --font-ui: ui-rounded, "SF Pro Rounded", -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-num: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-ui); -webkit-text-size-adjust: 100%; }
+body { overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+button, select, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+#app {
+  position: fixed; inset: 0;
+  display: grid; grid-template-rows: auto auto 1fr auto;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Header */
+header {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
+}
+.brand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.mark {
+  width: 26px; height: 26px; border-radius: 50%; flex: none;
+  background: conic-gradient(from -15deg,
+    hsl(8 90% 60%), hsl(38 90% 60%), hsl(68 90% 58%), hsl(98 85% 58%), hsl(128 80% 58%), hsl(158 80% 56%),
+    hsl(188 85% 58%), hsl(218 90% 64%), hsl(248 90% 68%), hsl(278 85% 66%), hsl(308 85% 64%), hsl(338 88% 62%), hsl(8 90% 60%));
+  -webkit-mask: radial-gradient(circle, transparent 44%, #000 46%);
+          mask: radial-gradient(circle, transparent 44%, #000 46%);
+}
+.titles { display: flex; flex-direction: column; min-width: 0; }
+.titles strong { font-size: 17px; letter-spacing: 0.01em; }
+.titles span { font-size: 12px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px;
+  background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+.chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.chip[data-state="mic"] { color: var(--fg); }
+.chip[data-state="mic"] i { background: var(--danger); animation: pulse 1.4s ease-in-out infinite; }
+.chip[data-state="test"] { color: var(--fg); }
+.chip[data-state="test"] i { background: var(--accent); }
+@keyframes pulse { 50% { opacity: 0.35; } }
+.icon-btn {
+  width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--surface);
+  display: grid; place-items: center; flex: none;
+}
+.icon-btn svg { width: 20px; height: 20px; }
+
+/* Panels */
+.stage { position: relative; min-height: 0; }
+.track {
+  position: absolute; inset: 0; display: flex;
+  overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
+  scrollbar-width: none; overscroll-behavior-x: contain; touch-action: pan-x;
+}
+.track::-webkit-scrollbar { display: none; }
+.panel { flex: 0 0 100%; position: relative; scroll-snap-align: center; scroll-snap-stop: always; min-width: 0; }
+.panel canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* Trace glow: a blurred copy of the line, screened over the sharp one. */
+.panel canvas.glow { filter: blur(5px); mix-blend-mode: screen; opacity: 0.8; pointer-events: none; }
+
+/* Start card */
+.start-card {
+  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+  width: min(calc(100% - 32px), 440px);
+  background: rgba(16, 19, 27, 0.94); border: 1px solid var(--line); border-radius: 22px;
+  padding: 20px; display: grid; gap: 12px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+}
+.start-card h1 { margin: 0; font-size: 22px; line-height: 1.2; text-wrap: balance; }
+.start-card p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.45; }
+.start-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.btn {
+  border: 1px solid var(--line); background: var(--surface-2); border-radius: 14px;
+  padding: 12px 16px; font-weight: 700; font-size: 15px;
+}
+.btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.error { color: var(--danger) !important; }
+
+/* Tuner views: a segmented bar at the top of the Tune page */
+nav.tabs {
+  display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; margin: 0 max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
+  padding: 3px; border-radius: 12px; background: var(--surface);
+}
+.tab {
+  border: 0; background: none; color: var(--muted); border-radius: 9px;
+  padding: 7px 2px; font-size: 12.5px; font-weight: 700; letter-spacing: 0.01em;
+}
+.tab[aria-selected="true"] { color: var(--fg); background: var(--surface-2); box-shadow: 0 0 0 1px var(--line) inset; }
+/* Pages: Tune and Practice */
+nav.sections {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px; border-top: 1px solid var(--line);
+  padding: 6px max(14px, env(safe-area-inset-right, 0px)) 6px max(14px, env(safe-area-inset-left, 0px));
+}
+.section-btn {
+  border: 0; background: none; color: var(--muted); border-radius: 12px; padding: 7px 4px 6px;
+  display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 12px; font-weight: 700; letter-spacing: 0.02em;
+}
+.section-btn svg { width: 22px; height: 22px; }
+.section-btn[aria-selected="true"] { color: var(--fg); }
+.section-btn[aria-selected="true"] svg { color: var(--accent); }
+#app[data-mode="practice"] nav.tabs, #app[data-mode="practice"] .track, #app[data-mode="practice"] .start-card { display: none; }
+#app:not([data-mode="practice"]) .practice-page { display: none; }
+.practice-page { position: absolute; inset: 0; }
+#app > header { grid-row: 1; } #app > nav.tabs { grid-row: 2; } #app > .stage { grid-row: 3; } #app > nav.sections { grid-row: 4; }
+
+/* Settings sheet */
+.sheet {
+  position: fixed; inset: 0; z-index: 20; background: rgba(3, 4, 8, 0.6);
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.sheet-card {
+  width: min(100%, 560px); max-height: 88%; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  background: var(--surface); border-radius: 24px 24px 0 0; border: 1px solid var(--line);
+  padding: 8px max(18px, env(safe-area-inset-right, 0px)) calc(20px + env(safe-area-inset-bottom, 0px)) max(18px, env(safe-area-inset-left, 0px));
+  -webkit-user-select: text; user-select: text;
+}
+.sheet-head { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; padding: 12px 0; background: var(--surface); }
+.sheet-head h2 { margin: 0; font-size: 20px; }
+.sheet section { border-top: 1px solid var(--line); padding: 10px 0 12px; display: grid; gap: 4px; }
+.sheet h3 { margin: 4px 0 4px; font-size: 12px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.row > span { font-size: 15px; flex: none; }
+.row select, .row input[type="text"] {
+  min-width: 0; flex: 1; max-width: 62%; background: var(--surface-2); border: 1px solid var(--line);
+  border-radius: 10px; padding: 9px 10px; font-size: 15px;
+}
+.row input[type="range"] { flex: 1; max-width: 55%; accent-color: var(--accent); }
+.stepper { display: flex; align-items: center; gap: 6px; }
+.stepper button { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); font-size: 18px; font-weight: 700; }
+.stepper input {
+  width: 84px; text-align: center; background: var(--surface-2); border: 1px solid var(--line);
+  border-radius: 10px; padding: 8px 4px; font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 15px;
+}
+.stepper em, .value { font-style: normal; color: var(--muted); font-size: 13px; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.hint { margin: 2px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.text-btn { border: 0; background: none; color: var(--accent); font-weight: 700; font-size: 16px; padding: 8px 4px; }
+.text-btn.danger { color: var(--danger); margin-top: 10px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* Practice screen: HTML controls instead of a canvas. */
+.pr-scroll {
+  position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y;
+  padding: 4px max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
+}
+.pr-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; max-width: 560px; margin: 0 auto; }
+.pr-hero h2 { margin: 6px 0 4px; font-size: 22px; }
+.pr-hero p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
+.pr-h { margin: 8px 0 0; font-size: 12px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; }
+/* Pattern cards */
+.pr-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.pr-card {
+  position: relative; text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: 14px;
+  padding: 11px 12px 10px; display: grid; gap: 3px; min-height: 74px; color: var(--fg);
+}
+.pr-card b { font-size: 15px; line-height: 1.2; }
+.pr-card span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-card i { position: absolute; top: 10px; right: 10px; font-style: normal; font-size: 11px; font-weight: 700; font-family: var(--font-num); color: var(--muted); }
+.pr-card[aria-checked="true"] { border-color: rgba(255, 211, 110, 0.7); background: var(--surface-2); }
+.pr-card.mine { border-style: dashed; }
+.pr-picked { display: grid; gap: 8px; padding: 12px; border-radius: 14px; background: rgba(16, 19, 27, 0.6); border: 1px solid var(--line); }
+.pr-picked-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.pr-picked-head span { color: var(--muted); font-size: 13px; }
+.text-btn.small { font-size: 13px; justify-self: start; padding: 2px 0; color: var(--danger); }
+.text-btn.small.muted { color: var(--muted); text-decoration: underline; }
+/* Options */
+.pr-opt { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 10px; }
+.pr-opt > span { font-size: 14px; color: var(--muted); font-weight: 600; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; padding: 3px; border-radius: 12px; background: var(--surface); }
+.seg button { border: 0; background: none; color: var(--muted); padding: 9px 4px; border-radius: 9px; font-weight: 700; font-size: 14px; white-space: nowrap; }
+.seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--fg); box-shadow: 0 0 0 1px var(--line) inset; }
+.pr-sa { display: flex; gap: 8px; }
+.pr-sa select { flex: 1; min-width: 0; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; font-size: 15px; }
+.pr-sa .btn { padding: 9px 12px; font-size: 14px; }
+.pr-view .row select, .pr-view .row input[type="text"] { max-width: 64%; }
+/* Sticky action bar at the bottom of the scrolling view */
+.pr-dock {
+  position: sticky; bottom: 0; z-index: 2; display: flex; gap: 10px; padding: 14px 0 14px;
+  background: linear-gradient(to bottom, rgba(7, 8, 12, 0), var(--bg) 30%);
+}
+.btn.big { flex: 1; padding: 15px 16px; font-size: 17px; }
+/* Note chips */
+.notes { display: flex; flex-wrap: wrap; gap: 6px; }
+.nt {
+  min-width: 42px; padding: 9px 6px 7px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line);
+  text-align: center; display: grid; gap: 3px; color: var(--fg); flex: none;
+}
+.nt b { position: relative; font-size: 15px; font-weight: 800; line-height: 1.1; }
+.nt small { font-size: 10px; font-weight: 700; color: var(--muted); font-family: var(--font-num); white-space: nowrap; }
+.notes.small { gap: 4px; }
+.notes.small .nt { min-width: 34px; padding: 7px 4px 5px; border-radius: 8px; }
+.notes.small .nt b { font-size: 13px; }
+/* Octave dots, as in sargam notation: a dot above for the upper octave, below for the lower. */
+.nt.hi b::before, .nt.lo b::after { content: ''; position: absolute; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: currentColor; }
+.nt.hi b::before { top: -6px; }
+.nt.lo b::after { bottom: -5px; }
+.nt.cur { border-color: var(--accent); color: var(--accent); background: rgba(255, 211, 110, 0.12); }
+.nt.past { opacity: 0.4; }
+.nt.ok { background: rgba(79, 214, 156, 0.10); border-color: rgba(79, 214, 156, 0.4); color: #4fd69c; }
+.nt.off { background: rgba(240, 169, 91, 0.10); border-color: rgba(240, 169, 91, 0.45); color: #f0a95b; }
+.nt.wrong { background: rgba(239, 111, 127, 0.10); border-color: rgba(239, 111, 127, 0.45); color: #ef6f7f; }
+.nt.missed { color: var(--muted); border-style: dashed; opacity: 0.7; }
+.nt.ok small, .nt.off small, .nt.wrong small { color: inherit; opacity: 0.85; }
+/* Recording: one full-height screen */
+.pr-rec {
+  position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; background: var(--bg);
+  padding: 4px max(12px, env(safe-area-inset-right, 0px)) 8px max(12px, env(safe-area-inset-left, 0px));
+}
+.pr-top { display: flex; align-items: center; gap: 10px; }
+.pr-top-mid { flex: 1; min-width: 0; display: grid; }
+.pr-top-mid strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-top-mid span { font-size: 12px; color: var(--muted); font-family: var(--font-num); }
+.pr-top .btn { padding: 10px 22px; }
+.pr-top .icon-btn svg { width: 18px; height: 18px; }
+.pr-strip { overflow: hidden; flex: none; mask-image: linear-gradient(to right, transparent, #000 6%, #000 94%, transparent); -webkit-mask-image: linear-gradient(to right, transparent, #000 6%, #000 94%, transparent); }
+.notes.strip { flex-wrap: nowrap; transition: transform 0.25s ease; padding: 2px 0; }
+.pr-graphwrap { position: relative; flex: 1; min-height: 0; border-radius: 16px; background: var(--surface); overflow: hidden; }
+.pr-graphwrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pr-live { position: absolute; top: 10px; right: 12px; display: grid; justify-items: end; pointer-events: none; }
+.pr-live b { font-size: 38px; font-weight: 800; line-height: 1; color: var(--fg); }
+.pr-live em { font-style: normal; font-family: var(--font-num); font-size: 13px; color: var(--muted); }
+.pr-ready { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; background: rgba(16, 19, 27, 0.72); }
+.pr-ready p { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.5; }
+.pr-foot { margin: 0; text-align: center; color: var(--muted); font-size: 13px; }
+/* Result */
+.pr-res-head { display: flex; align-items: center; gap: 16px; padding-top: 6px; }
+.pr-ring {
+  --p: 0; --c: var(--good); flex: none; width: 112px; height: 112px; border-radius: 50%; display: grid; place-items: center;
+  background: radial-gradient(closest-side, var(--bg) 79%, transparent 80% 100%), conic-gradient(var(--c) calc(var(--p) * 1%), rgba(190, 200, 235, 0.12) 0);
+}
+.pr-ring b { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pr-res-text { display: grid; gap: 4px; min-width: 0; }
+.pr-res-text strong { font-size: 17px; }
+.pr-res-text span { color: var(--muted); font-size: 13px; line-height: 1.4; }
+.pr-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.pr-tile { border-radius: 12px; background: var(--surface); padding: 10px 6px; text-align: center; display: grid; gap: 2px; }
+.pr-tile b { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pr-tile span { font-size: 11px; font-weight: 700; color: var(--muted); }
+.pr-sheet { display: block; width: 100%; height: 140px; }
+.pr-issues { margin: 0; padding: 0 0 0 18px; display: grid; gap: 6px; font-size: 14px; line-height: 1.4; }
+.pr-issues .none { list-style: none; margin-left: -18px; color: var(--good); font-weight: 700; }
+.pr-box { border: 1px dashed var(--line); border-radius: 14px; padding: 2px 12px 8px; }
+.pr-box summary { padding: 10px 0; font-weight: 700; font-size: 15px; cursor: pointer; color: var(--fg); }
+.pr-box[open] { display: grid; gap: 6px; }
+.pr-history { margin: 0; padding: 0; list-style: none; display: grid; font-size: 14px; }
+.pr-history li { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.pr-history li span { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-history li b { font-family: var(--font-num); }
+.pr-history .empty { color: var(--muted); border: 0; }
+@media (prefers-reduced-motion: reduce) { .chip[data-state="mic"] i { animation: none; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">
+      <div class="mark" aria-hidden="true"></div>
+      <div class="titles"><strong>Prism</strong><span id="modeName">Trace</span></div>
+    </div>
+    <div class="chip" id="chip" data-state="idle"><i></i><span id="chipText">Not listening</span></div>
+    <button class="icon-btn" id="powerBtn" aria-label="Start listening">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    </button>
+    <button class="icon-btn" id="settingsBtn" aria-label="Settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+    </button>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Tuner views">
+    <button class="tab" role="tab" aria-selected="true">Trace</button>
+    <button class="tab" role="tab" aria-selected="false">Chords</button>
+    <button class="tab" role="tab" aria-selected="false">Strings</button>
+    <button class="tab" role="tab" aria-selected="false">Needle</button>
+  </nav>
+  <div class="stage">
+    <div class="track" id="track">
+      <section class="panel" aria-label="Pitch trace"><canvas></canvas><canvas class="glow" id="traceGlow" aria-hidden="true"></canvas></section>
+      <section class="panel" aria-label="Chord finder"><canvas></canvas></section>
+      <section class="panel" aria-label="String tuner"><canvas id="stringsCanvas"></canvas></section>
+      <section class="panel" aria-label="Needle tuner"><canvas></canvas></section>
+    </div>
+      <section class="practice-page" id="practicePage" aria-label="Pattern practice">
+        <div class="pr-scroll" id="practice">
+          <div id="prSetup" class="pr-view">
+            <div class="pr-hero">
+              <h2>Practise a pattern</h2>
+              <p>Sa is taken in the 3rd octave (C3 = 130.8 Hz). Sing it at any speed, slow or as a fast taan. When you finish, Prism lays the pattern over your line and shows every note you hit, missed or sang off pitch.</p>
+            </div>
+            <div class="pr-cards" id="prCards" role="radiogroup" aria-label="Pattern"></div>
+            <div class="pr-picked">
+              <div class="pr-picked-head"><strong id="prPickedName"></strong><span id="prPickedMeta"></span></div>
+              <div class="notes small" id="prPreview" aria-label="Pattern notes"></div>
+              <button class="text-btn small" type="button" id="prCDelete" hidden>Delete this pattern</button>
+            </div>
+            <details class="pr-box" id="prCustomBox">
+              <summary>+ Make your own pattern</summary>
+              <label class="row"><span>Name</span><input type="text" id="prCName" autocomplete="off" placeholder="My taan"></label>
+              <label class="row"><span>Written in</span>
+                <select id="prCLang"><option value="sargam">Sargam</option><option value="solfege">Do Re Mi</option><option value="letters">C D E</option></select>
+              </label>
+              <label class="row"><span>Notes</span><input type="text" id="prCText" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="S R G R G M G M P"></label>
+              <p class="hint" id="prCHint"></p>
+              <div class="notes small" id="prCPreview"></div>
+              <div class="start-actions"><button class="btn" type="button" id="prCSave">Save pattern</button></div>
+            </details>
+            <h3 class="pr-h">Options</h3>
+            <div class="pr-opt"><span>Note names</span>
+              <div class="seg" id="prNames" role="group" aria-label="Note names">
+                <button type="button" data-v="sargam">Sa Re Ga</button><button type="button" data-v="solfege">Do Re Mi</button><button type="button" data-v="letters">C D E</button>
+              </div>
+            </div>
+            <div class="pr-opt"><span>Listen to</span>
+              <div class="seg" id="prSrc" role="group" aria-label="Listen to">
+                <button type="button" data-v="voice">My voice</button><button type="button" data-v="keys">Keyboard</button>
+              </div>
+            </div>
+            <div class="pr-opt"><span>How strict</span>
+              <div class="seg" id="prTol" role="group" aria-label="How strict">
+                <button type="button" data-v="10">±10¢</button><button type="button" data-v="20">±20¢</button><button type="button" data-v="35">±35¢</button>
+              </div>
+            </div>
+            <div class="pr-opt"><span>Sa is</span>
+              <div class="pr-sa"><select id="prKey" aria-label="Sa is"></select><button class="btn" type="button" id="prHearSa">▶ Hear Sa</button></div>
+            </div>
+            <p class="error" id="prError" hidden></p>
+            <h3 class="pr-h">Recent sessions</h3>
+            <ol class="pr-history" id="prHistory"></ol>
+            <div class="pr-dock">
+              <button class="btn primary big" type="button" id="prStart">Start practice</button>
+              <button class="btn" type="button" id="prDemo" title="Prism plays the pattern as a fast taan and scores itself">Demo</button>
+            </div>
+          </div>
+          <div id="prDone" class="pr-view" hidden>
+            <div class="pr-res-head">
+              <div class="pr-ring" id="prRing"><b id="prScore">—</b></div>
+              <div class="pr-res-text"><strong id="prResName"></strong><span id="prScoreSub"></span><span id="prCompare"></span></div>
+            </div>
+            <div class="pr-tiles" id="prTiles"></div>
+            <h3 class="pr-h">Your line against the pattern</h3>
+            <canvas class="pr-sheet" id="prSheet" aria-label="The pattern's graph stretched to fit your sung line"></canvas>
+            <h3 class="pr-h">Note by note</h3>
+            <div class="notes" id="prDoneNotes"></div>
+            <ul class="pr-issues" id="prIssues"></ul>
+            <button class="text-btn small muted" type="button" id="prSaveTake">Save this take as a file (to check a wrong result)</button>
+            <div class="pr-dock">
+              <button class="btn primary big" type="button" id="prAgain">Practise again</button>
+              <button class="btn" type="button" id="prBack">Change pattern</button>
+            </div>
+          </div>
+        </div>
+        <div id="prRec" class="pr-rec" hidden>
+          <div class="pr-top">
+            <button class="icon-btn" type="button" id="prCancel" aria-label="Cancel this take">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+            <div class="pr-top-mid"><strong id="prRecName"></strong><span id="prTimer">Waiting for you to start</span></div>
+            <button class="icon-btn" type="button" id="prRestart" aria-label="Restart this take" title="Restart">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v5h5"/></svg>
+            </button>
+            <button class="btn primary" type="button" id="prStop">Done</button>
+          </div>
+          <div class="pr-strip" id="prStrip"><div class="notes strip" id="prRecNotes"></div></div>
+          <div class="pr-graphwrap">
+            <canvas id="prGraph" aria-label="Your singing as a line on the pattern's notes"></canvas>
+            <div class="pr-live"><b id="prNow">—</b><em id="prNowSub"></em></div>
+            <div class="pr-ready" id="prReady">
+              <p id="prReadyText">Start singing whenever you're ready.<br>Take your time. There is no tempo.</p>
+              <button class="btn" type="button" id="prRecHearSa">▶ Hear Sa first</button>
+            </div>
+          </div>
+          <p class="pr-foot" id="prRecHint">Tap Done when you finish.</p>
+        </div>
+      </section>
+    <div class="start-card" id="startCard">
+      <h1>See every note you play.</h1>
+      <p>Prism listens through your microphone and shows pitch, chords and tuning in colour. Sound is analysed on this phone only. Nothing is recorded or sent.</p>
+      <div class="start-actions">
+        <button class="btn primary" id="startBtn">Start listening</button>
+        <button class="btn" id="testBtn">Try a test tone</button>
+      </div>
+      <p class="error" id="startError" hidden></p>
+    </div>
+  </div>
+
+  <nav class="sections" role="tablist" aria-label="Pages">
+    <button class="section-btn" role="tab" data-mode="tune" aria-selected="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 16a8 8 0 0 1 16 0"/><path d="M12 16l4-5"/><circle cx="12" cy="16" r="1.4" fill="currentColor"/></svg>Tune
+    </button>
+    <button class="section-btn" role="tab" data-mode="practice" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l4-5 4 3 4-7 6 6"/><path d="M3 21h18"/></svg>Practice
+    </button>
+  </nav>
+  <div class="sr" aria-live="polite" id="live"></div>
+</div>
+
+<div class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="sheet-card">
+    <div class="sheet-head"><h2 id="sheetTitle">Settings</h2><button class="text-btn" id="closeSheet">Done</button></div>
+    <section>
+      <h3>Instrument</h3>
+      <label class="row"><span>Tuning</span><select id="setInstrument"></select></label>
+      <label class="row" id="customNotesRow"><span>Notes</span><input type="text" id="setCustomNotes" spellcheck="false" autocapitalize="characters" autocomplete="off" placeholder="E2 A2 D3 G3 B3 E4"></label>
+      <p class="hint" id="customNotesHint">Type the strings from top to bottom, for example <b>D2 A2 D3 G3 B3 E4</b>. Use # for sharps and b for flats.</p>
+    </section>
+    <section>
+      <h3>Tuning</h3>
+      <div class="row"><span>A4 reference</span>
+        <div class="stepper"><button type="button" data-step="-0.5" aria-label="Lower A4">−</button><input type="number" id="setA4" min="400" max="480" step="0.1" inputmode="decimal"><button type="button" data-step="0.5" aria-label="Raise A4">+</button><em>Hz</em></div>
+      </div>
+      <label class="row"><span>Temperament</span><select id="setTemp"></select></label>
+      <label class="row"><span>Key (Sa)</span><select id="setKey"></select></label>
+      <label class="row" id="customTempRow"><span>Cents C→B</span><input type="text" id="setCustomTemp" spellcheck="false" autocomplete="off" placeholder="0 0 0 0 0 0 0 0 0 0 0 0"></label>
+      <p class="hint">Temperaments are measured from the key, which keeps its equal-tempered pitch. For a custom temperament, enter 12 cent offsets starting from the key.</p>
+    </section>
+    <section>
+      <h3>Display</h3>
+      <label class="row"><span>Note names</span>
+        <select id="setNames">
+          <option value="sharp">C, C♯, D …</option>
+          <option value="flat">C, D♭, D …</option>
+          <option value="solfege">Do, Re, Mi …</option>
+          <option value="sargam">Sa, Re, Ga … (sargam)</option>
+        </select>
+      </label>
+      <p class="hint" id="sargamHint">Sargam follows the key above as Sa. Lowercase means komal (re, ga, dha, ni); Ma′ is tivra Ma.</p>
+      <label class="row"><span>In-tune range</span>
+        <select id="setTol">
+          <option value="1">±1 cent</option><option value="2">±2 cents</option><option value="3">±3 cents</option>
+          <option value="5">±5 cents</option><option value="10">±10 cents</option>
+        </select>
+      </label>
+    </section>
+    <section>
+      <h3>Input</h3>
+      <div class="row"><span>Noise gate</span><input type="range" id="setGate" min="-80" max="-30" step="1"><span class="value" id="gateValue"></span></div>
+      <p class="hint">Sounds quieter than the gate are ignored. Move it left in a quiet room, right if background noise shows up.</p>
+      <label class="row"><span>Singing range</span>
+        <select id="setVoice">
+          <option value="auto">Any voice (80–1100 Hz)</option>
+          <option value="low">Low voice (80–600 Hz)</option>
+          <option value="high">High voice (160–1100 Hz)</option>
+        </select>
+      </label>
+      <p class="hint">Trace follows the strongest voice in this range. Pick yours to keep bass lines out of the trace.</p>
+      <label class="row"><span>Test tone</span><select id="setTest"></select></label>
+      <div class="row"><span></span><button class="btn" type="button" id="playTest">Play test tone</button></div>
+    </section>
+    <button class="text-btn danger" type="button" id="resetSettings">Reset to defaults</button>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------- Music data ---------- */
+const NAMES = {
+  sharp:   ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'],
+  flat:    ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'],
+  solfege: ['Do', 'Do♯', 'Re', 'Re♯', 'Mi', 'Fa', 'Fa♯', 'Sol', 'Sol♯', 'La', 'La♯', 'Si'],
+  sargam:  ['Sa', 're', 'Re', 'ga', 'Ga', 'ma', 'Ma′', 'Pa', 'dha', 'Dha', 'ni', 'Ni']
+};
+// Offsets in cents from equal temperament, measured from the key (index 0 = key).
+const TEMPS = {
+  equal:        { label: 'Equal temperament', cents: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  just:         { label: 'Just intonation (major)', cents: [0, 11.73, 3.91, 15.64, -13.69, -1.96, -9.78, 1.96, 13.69, -15.64, 17.60, -11.73] },
+  pythagorean:  { label: 'Pythagorean', cents: [0, -9.78, 3.91, -5.87, 7.82, -1.96, 11.73, 1.96, -7.82, 5.87, -3.91, 9.78] },
+  meantone:     { label: 'Quarter-comma meantone', cents: [0, -24.0, -6.8, 10.3, -13.7, 3.4, -20.5, -3.4, -27.4, -10.3, 6.8, -17.1] },
+  werckmeister: { label: 'Werckmeister III', cents: [0, -9.8, -7.8, -5.9, -9.8, -2.0, -11.7, -3.9, -7.8, -11.7, -3.9, -7.8] },
+  custom:       { label: 'Custom', cents: null }
+};
+const INSTR = [
+  { id: 'guitar',        label: 'Guitar · Standard',        notes: 'E2 A2 D3 G3 B3 E4' },
+  { id: 'guitar-dropd',  label: 'Guitar · Drop D',          notes: 'D2 A2 D3 G3 B3 E4' },
+  { id: 'guitar-half',   label: 'Guitar · Half step down',  notes: 'D#2 G#2 C#3 F#3 A#3 D#4' },
+  { id: 'guitar-openg',  label: 'Guitar · Open G',          notes: 'D2 G2 D3 G3 B3 D4' },
+  { id: 'guitar-opend',  label: 'Guitar · Open D',          notes: 'D2 A2 D3 F#3 A3 D4' },
+  { id: 'guitar-dadgad', label: 'Guitar · DADGAD',          notes: 'D2 A2 D3 G3 A3 D4' },
+  { id: 'guitar7',       label: '7-string guitar',          notes: 'B1 E2 A2 D3 G3 B3 E4' },
+  { id: 'bass4',         label: 'Bass · 4-string',          notes: 'E1 A1 D2 G2' },
+  { id: 'bass5',         label: 'Bass · 5-string',          notes: 'B0 E1 A1 D2 G2' },
+  { id: 'ukulele',       label: 'Ukulele · GCEA',           notes: 'G4 C4 E4 A4' },
+  { id: 'baritone',      label: 'Baritone ukulele',         notes: 'D3 G3 B3 E4' },
+  { id: 'violin',        label: 'Violin',                   notes: 'G3 D4 A4 E5' },
+  { id: 'viola',         label: 'Viola',                    notes: 'C3 G3 D4 A4' },
+  { id: 'cello',         label: 'Cello',                    notes: 'C2 G2 D3 A3' },
+  { id: 'doublebass',    label: 'Double bass',              notes: 'E1 A1 D2 G2' },
+  { id: 'mandolin',      label: 'Mandolin',                 notes: 'G3 D4 A4 E5' },
+  { id: 'banjo',         label: 'Banjo · Open G',           notes: 'G4 D3 G3 B3 D4' },
+  { id: 'custom',        label: 'Custom tuning',            notes: null }
+];
+const CHORDS = [
+  { id: 'maj',  head: 'maj',  sym: '',     iv: [0, 4, 7] },
+  { id: 'min',  head: 'min',  sym: 'm',    iv: [0, 3, 7] },
+  { id: '7',    head: '7',    sym: '7',    iv: [0, 4, 7, 10] },
+  { id: 'maj7', head: 'maj7', sym: 'maj7', iv: [0, 4, 7, 11] },
+  { id: 'm7',   head: 'm7',   sym: 'm7',   iv: [0, 3, 7, 10] },
+  { id: 'dim',  head: 'dim',  sym: 'dim',  iv: [0, 3, 6] }
+];
+const TESTS = {
+  a4:    { label: 'A4 · 440 Hz',             f: [440] },
+  e2:    { label: 'Low E · 82.4 Hz',         f: [82.41] },
+  sharp: { label: 'A2, 12 cents sharp',       f: [110 * Math.pow(2, 12 / 1200)] },
+  cmaj:  { label: 'C major chord',            f: [261.63, 329.63, 392.0] },
+  am7:   { label: 'A minor 7 chord',          f: [220.0, 261.63, 329.63, 392.0] },
+  glide: { label: 'Slow glide, A2 to A4',     f: [110], glide: true },
+  vocal: { label: 'Melody with vibrato over a chord', f: [220, 110, 130.81, 164.81], vocal: true }
+};
+// Test melody for the "vocal" tone: MIDI notes, one every 0.9 s (A3 C4 D4 E4 G4 E4 D4 C4).
+const MELODY = [57, 60, 62, 64, 67, 64, 62, 60];
+const TABS = ['Trace', 'Chords', 'Strings', 'Needle'];
+
+/* ---------- Settings ---------- */
+const DEFAULTS = { a4: 440, instrument: 'guitar', customNotes: 'E2 A2 D3 G3 B3 E4', temperament: 'equal', key: 0,
+  customTemp: '0 0 0 0 0 0 0 0 0 0 0 0', names: 'sharp', tol: 5, gate: -58, test: 'a4', voice: 'auto' };
+let S = loadSettings();
+function loadSettings() {
+  try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('prism.settings') || '{}')); }
+  catch (e) { return Object.assign({}, DEFAULTS); }
+}
+function saveSettings() { try { localStorage.setItem('prism.settings', JSON.stringify(S)); } catch (e) {} }
+
+const mod12 = n => ((n % 12) + 12) % 12;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const hue = pc => (mod12(pc) * 7 % 12) * 30 + 8;
+const col = (pc, l, a) => `hsla(${hue(pc)},90%,${l}%,${a})`;
+
+let tempTable = TEMPS.equal.cents;
+function refreshTemp() {
+  if (S.temperament === 'custom') {
+    const v = String(S.customTemp).split(/[\s,]+/).filter(Boolean).map(Number);
+    tempTable = v.length === 12 && v.every(Number.isFinite) ? v : TEMPS.equal.cents;
+  } else tempTable = (TEMPS[S.temperament] || TEMPS.equal).cents;
+}
+refreshTemp();
+const offsetFor = pc => tempTable[mod12(pc - S.key)];
+const targetHz = midi => S.a4 * Math.pow(2, (midi - 69 + offsetFor(mod12(midi)) / 100) / 12);
+function noteName(pc, western) {
+  if (S.names === 'sargam') return western ? NAMES.sharp[mod12(pc)] : NAMES.sargam[mod12(pc - S.key)];
+  return NAMES[S.names][mod12(pc)];
+}
+const octaveOf = midi => Math.floor(midi / 12) - 1;
+function locate(freq) {
+  const mf = 69 + 12 * Math.log2(freq / S.a4);
+  const n0 = Math.round(mf);
+  let best = null;
+  for (let n = n0 - 1; n <= n0 + 1; n++) {
+    const c = 1200 * Math.log2(freq / targetHz(n));
+    if (!best || Math.abs(c) < Math.abs(best.cents)) best = { midi: n, cents: c };
+  }
+  best.pc = mod12(best.midi); best.oct = octaveOf(best.midi); best.freq = freq;
+  return best;
+}
+function parseNote(t) {
+  const m = /^([A-Ga-g])([#♯b♭]?)(-?\d)$/.exec(t.trim());
+  if (!m) return null;
+  const base = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1].toUpperCase()];
+  const acc = (m[2] === '#' || m[2] === '♯') ? 1 : (m[2] === 'b' || m[2] === '♭') ? -1 : 0;
+  return (parseInt(m[3], 10) + 1) * 12 + base + acc;
+}
+function currentStrings() {
+  const inst = INSTR.find(i => i.id === S.instrument) || INSTR[0];
+  const src = inst.id === 'custom' ? S.customNotes : inst.notes;
+  const notes = String(src).split(/[\s,]+/).filter(Boolean).map(parseNote).filter(n => n !== null);
+  return { label: inst.label, notes: notes.length ? notes.slice(0, 12) : [40, 45, 50, 55, 59, 64] };
+}
+
+/* ---------- Audio ---------- */
+const FFT_SIZE = 8192, MIN_F = 27, MAX_F = 2100, YIN_W = 3072;
+let ac = null, analyser = null, inputNode = null, voiceAnalyser = null, micStream = null, micSrc = null, testNodes = [], testOsc = [], testKind = null;
+let mode = 'idle';
+const VOICE_FFT = 4096;
+const timeBuf = new Float32Array(FFT_SIZE), voiceBuf = new Float32Array(VOICE_FFT), voiceSpec = new Float32Array(VOICE_FFT / 2).fill(-140);
+const freqBuf = new Float32Array(FFT_SIZE / 2).fill(-140);
+
+function ensureCtx() {
+  if (!ac) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    ac = new AC();
+    analyser = ac.createAnalyser();
+    analyser.fftSize = FFT_SIZE;
+    analyser.smoothingTimeConstant = 0.5;
+    analyser.minDecibels = -120; analyser.maxDecibels = -10;
+    // Every source feeds inputNode. Trace listens through a band-pass tuned to the singing
+    // range, so bass lines and cymbals in a song don't pull the vocal line around.
+    inputNode = ac.createGain();
+    inputNode.connect(analyser);
+    const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 75; hp.Q.value = 0.7;
+    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400; lp.Q.value = 0.7;
+    voiceAnalyser = ac.createAnalyser(); voiceAnalyser.fftSize = VOICE_FFT; voiceAnalyser.smoothingTimeConstant = 0;
+    voiceAnalyser.minDecibels = -120; voiceAnalyser.maxDecibels = -10;
+    inputNode.connect(hp); hp.connect(lp); lp.connect(voiceAnalyser);
+    buildFall();
+  }
+  if (ac.state !== 'running') ac.resume();
+  return ac;
+}
+function stopSources() {
+  if (micSrc) { try { micSrc.disconnect(); } catch (e) {} micSrc = null; }
+  if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+  testOsc.forEach(o => { try { o.stop(); } catch (e) {} });
+  testNodes.forEach(n => { try { n.disconnect(); } catch (e) {} });
+  testOsc = []; testNodes = []; testKind = null;
+}
+async function startMic() {
+  ensureCtx();
+  if (!window.isSecureContext) throw Object.assign(new Error('insecure'), { name: 'Insecure' });
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error('nomedia'), { name: 'NoMedia' });
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  stopSources();
+  micStream = stream;
+  micSrc = ac.createMediaStreamSource(stream);
+  micSrc.connect(inputNode);
+  const track = stream.getAudioTracks()[0];
+  if (track) track.addEventListener('ended', () => { stop(); showStart('The microphone stopped. Tap Start listening to continue.'); });
+  setMode('mic');
+}
+function startTest(kind) {
+  ensureCtx();
+  stopSources();
+  const spec = Array.isArray(kind) ? { f: kind } : (TESTS[kind] || TESTS.a4);
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2800;
+  const out = ac.createGain(); out.gain.value = 0.06;
+  lp.connect(inputNode); lp.connect(out); out.connect(ac.destination);
+  spec.f.forEach((f, i) => {
+    const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+    o.detune.value = (i - 1) * 0.7;
+    const g = ac.createGain(); g.gain.value = spec.vocal ? (i === 0 ? 0.22 : 0.07) : 0.3 / spec.f.length;
+    o.connect(g); g.connect(lp); o.start();
+    testOsc.push(o); testNodes.push(g);
+  });
+  testNodes.push(lp, out);
+  testKind = Array.isArray(kind) ? 'custom' : kind;
+  setMode('test');
+}
+function stop() { stopSources(); setMode('idle'); }
+
+/* FFT (radix-2, in place) for the YIN difference function */
+const N = 8192;
+const fft = (() => {
+  const levels = Math.log2(N) | 0, cos = new Float64Array(N / 2), sin = new Float64Array(N / 2), rev = new Uint32Array(N);
+  for (let i = 0; i < N / 2; i++) { cos[i] = Math.cos(2 * Math.PI * i / N); sin[i] = Math.sin(2 * Math.PI * i / N); }
+  for (let i = 0; i < N; i++) { let r = 0, x = i; for (let j = 0; j < levels; j++) { r = (r << 1) | (x & 1); x >>= 1; } rev[i] = r; }
+  return (re, im, inverse) => {
+    for (let i = 0; i < N; i++) {
+      const j = rev[i];
+      if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (let size = 2; size <= N; size <<= 1) {
+      const half = size >> 1, step = N / size;
+      for (let i = 0; i < N; i += size) {
+        for (let j = i, k = 0; j < i + half; j++, k += step) {
+          const c = cos[k], s = sin[k], xr = re[j + half], xi = im[j + half];
+          const tr = inverse ? xr * c - xi * s : xr * c + xi * s;
+          const ti = inverse ? xi * c + xr * s : xi * c - xr * s;
+          re[j + half] = re[j] - tr; im[j + half] = im[j] - ti;
+          re[j] += tr; im[j] += ti;
+        }
+      }
+    }
+  };
+})();
+const reA = new Float64Array(N), imA = new Float64Array(N), reB = new Float64Array(N), imB = new Float64Array(N);
+const dBuf = new Float64Array(6000), cmnd = new Float64Array(6000);
+
+// YIN pitch detection (de Cheveigné & Kawahara) with an FFT-based autocorrelation.
+function yin(buf, sr, minF, maxF) {
+  const maxLag = Math.min(Math.floor(sr / minF), N - YIN_W - 1, dBuf.length - 2);
+  const minLag = Math.max(2, Math.floor(sr / maxF));
+  const total = YIN_W + maxLag, st = buf.length - total;
+  reA.fill(0); imA.fill(0); reB.fill(0); imB.fill(0);
+  let ea = 0;
+  for (let i = 0; i < YIN_W; i++) { const v = buf[st + i]; reA[i] = v; ea += v * v; }
+  for (let i = 0; i < total; i++) reB[i] = buf[st + i];
+  const rms = Math.sqrt(ea / YIN_W);
+  if (rms < 1e-5) return { freq: 0, clarity: 0, rms };
+  fft(reA, imA, false); fft(reB, imB, false);
+  for (let k = 0; k < N; k++) {
+    const ar = reA[k], ai = imA[k], br = reB[k], bi = imB[k];
+    reA[k] = ar * br + ai * bi; imA[k] = ar * bi - ai * br;
+  }
+  fft(reA, imA, true);
+  let eb = ea;
+  for (let tau = 1; tau <= maxLag; tau++) {
+    const out = buf[st + tau - 1], inn = buf[st + tau - 1 + YIN_W];
+    eb += inn * inn - out * out;
+    dBuf[tau] = Math.max(0, ea + eb - 2 * reA[tau] / N);
+  }
+  cmnd[0] = 1;
+  let run = 0;
+  for (let tau = 1; tau <= maxLag; tau++) { run += dBuf[tau]; cmnd[tau] = run > 0 ? dBuf[tau] * tau / run : 1; }
+  let tau = -1;
+  for (let t = minLag; t <= maxLag; t++) {
+    if (cmnd[t] < 0.12) { while (t + 1 <= maxLag && cmnd[t + 1] < cmnd[t]) t++; tau = t; break; }
+  }
+  if (tau < 0) {
+    let best = 1, bt = -1;
+    for (let t = minLag; t <= maxLag; t++) if (cmnd[t] < best) { best = cmnd[t]; bt = t; }
+    if (bt > 0 && best < 0.3) tau = bt; else return { freq: 0, clarity: 0, rms };
+  }
+  let better = tau;
+  if (tau > minLag && tau < maxLag) {
+    const s0 = cmnd[tau - 1], s1 = cmnd[tau], s2 = cmnd[tau + 1], den = s0 + s2 - 2 * s1;
+    if (den > 0) better = tau + (s0 - s2) / (2 * den);
+  }
+  return { freq: sr / better, clarity: 1 - cmnd[tau], rms };
+}
+
+/* ---------- Analysis state ---------- */
+let live = null;            // detection from this frame (or null)
+let held = null, heldAt = 0; // last good detection, kept briefly for display
+let levelDb = -140, strength = 0;
+const recent = [];
+const chroma = new Float32Array(12), chromaAvg = new Float32Array(12);
+
+// Vocal line for Trace. A singer in a song is rarely the only sound, so instead of a
+// single-pitch detector this scores every candidate pitch by how strongly its overtone
+// series is present (harmonic-sum salience), favours staying near the line already being
+// sung, then refines the pitch from the matched overtones.
+const VOICE_RANGES = { auto: [80, 1100], low: [80, 600], high: [160, 1100] };
+const SAL_RES = 10; // salience bins per semitone (10 cents each)
+const sal = new Float32Array(12 * SAL_RES * 5), pkF = new Float32Array(90), pkA = new Float32Array(90);
+let voice = null, voiceAt = 0, voiceSal = 0;
+const voiceRaw = [];
+function loseVoice(now) { if (now - voiceAt > 140) { voice = null; voiceRaw.length = 0; } }
+function trackVoice(now) {
+  const [lo, hi] = VOICE_RANGES[S.voice] || VOICE_RANGES.auto;
+  voiceAnalyser.getFloatTimeDomainData(voiceBuf);
+  let e = 0;
+  for (let i = 0; i < voiceBuf.length; i++) e += voiceBuf[i] * voiceBuf[i];
+  const db = 10 * Math.log10(e / voiceBuf.length + 1e-12);
+  if (db <= S.gate) return loseVoice(now);
+  voiceAnalyser.getFloatFrequencyData(voiceSpec);
+  const binHz = ac.sampleRate / VOICE_FFT;
+  const kLo = Math.max(2, Math.floor(lo * 0.9 / binHz)), kHi = Math.min(voiceSpec.length - 2, Math.ceil(5000 / binHz));
+  let maxDb = -200;
+  for (let k = kLo; k <= kHi; k++) if (voiceSpec[k] > maxDb) maxDb = voiceSpec[k];
+  const floor = Math.max(maxDb - 45, S.gate - 45);
+  let np = 0;
+  for (let k = kLo; k <= kHi && np < pkF.length; k++) {
+    const a = voiceSpec[k - 1], b = voiceSpec[k], c = voiceSpec[k + 1];
+    if (b <= floor || b < a || b < c) continue;
+    const den = a - 2 * b + c, d = den < 0 ? 0.5 * (a - c) / den : 0;
+    pkF[np] = (k + d) * binHz; pkA[np] = b - floor; np++;
+  }
+  if (!np) return loseVoice(now);
+  const nb = Math.min(sal.length, Math.floor(12 * SAL_RES * Math.log2(hi / lo)) + 1);
+  sal.fill(0, 0, nb);
+  for (let p = 0; p < np; p++) {
+    for (let h = 1; h <= 8; h++) {
+      const f0 = pkF[p] / h;
+      if (f0 < lo) break;
+      if (f0 > hi) continue;
+      const pos = 12 * SAL_RES * Math.log2(f0 / lo), i0 = Math.round(pos), w = pkA[p] * Math.pow(0.8, h - 1);
+      for (let d = -2; d <= 2; d++) {
+        const i = i0 + d;
+        if (i < 0 || i >= nb) continue;
+        const dist = (i - pos) / SAL_RES;
+        sal[i] += w * Math.exp(-(dist * dist) / 0.02);
+      }
+    }
+  }
+  const prevPos = voice ? 12 * SAL_RES * Math.log2(S.a4 * Math.pow(2, (voice.mf - 69) / 12) / lo) : null;
+  let best = -1, bestS = 0;
+  for (let i = 0; i < nb; i++) {
+    const s = prevPos !== null && Math.abs(i - prevPos) <= SAL_RES * 1.5 ? sal[i] * 1.3 : sal[i];
+    if (s > bestS) { bestS = s; best = i; }
+  }
+  voiceSal = bestS;
+  if (best < 0 || bestS < 25) return loseVoice(now);
+  const coarse = lo * Math.pow(2, best / (12 * SAL_RES));
+  let num = 0, wsum = 0;
+  for (let p = 0; p < np; p++) {
+    const h = Math.round(pkF[p] / coarse);
+    if (h < 1 || h > 8 || Math.abs(1200 * Math.log2(pkF[p] / (h * coarse))) > 35) continue;
+    const w = pkA[p] * h; num += (pkF[p] / h) * w; wsum += w;
+  }
+  const freq = wsum > 0 ? num / wsum : coarse;
+  const mf = 69 + 12 * Math.log2(freq / S.a4);
+  // Median of the last 3 readings removes single-frame spikes; easing towards it smooths
+  // the line while keeping vibrato visible. Bigger moves are followed frame by frame, so a
+  // slide between notes is drawn as the curve the voice actually sang.
+  voiceRaw.push(mf); if (voiceRaw.length > 3) voiceRaw.shift();
+  const med = voiceRaw.length === 3 ? voiceRaw.slice().sort((a, b) => a - b)[1] : mf;
+  const smooth = voice && Math.abs(med - voice.mf) < 1 ? voice.mf + (med - voice.mf) * 0.32 : med;
+  const n = locate(S.a4 * Math.pow(2, (smooth - 69) / 12));
+  // Confidence: how strong the voice's overtone pattern is and how far above the gate it sits.
+  const conf = clamp(bestS / 140, 0, 1) * clamp((db - S.gate) / 20, 0, 1);
+  voice = { mf: smooth, pc: n.pc, cents: n.cents, oct: n.oct, freq: n.freq, level: clamp((db - S.gate) / 25, 0, 1),
+    conf, age: voice ? voice.age + 1 : 0 };
+  voiceAt = now;
+}
+
+function analyseFrame(now) {
+  analyser.getFloatTimeDomainData(timeBuf);
+  const r = yin(timeBuf, ac.sampleRate, MIN_F, MAX_F);
+  levelDb = 20 * Math.log10(r.rms + 1e-9);
+  strength = clamp((levelDb - S.gate) / 25, 0, 1);
+  live = null;
+  if (r.freq >= MIN_F && r.freq <= MAX_F && levelDb > S.gate && r.clarity > 0.55) {
+    recent.push(r.freq); if (recent.length > 5) recent.shift();
+    const sorted = recent.slice().sort((a, b) => a - b), med = sorted[sorted.length >> 1];
+    const f = Math.abs(1200 * Math.log2(r.freq / med)) < 60 ? r.freq : med;
+    live = locate(f); live.clarity = r.clarity;
+    held = live; heldAt = now;
+  } else if (now - heldAt > 120) recent.length = 0;
+  if (held && now - heldAt > 700) held = null;
+  trackVoice(now);
+  computeChroma();
+}
+function computeChroma() {
+  analyser.getFloatFrequencyData(freqBuf);
+  const binHz = ac.sampleRate / FFT_SIZE, floorDb = S.gate - 30;
+  const lo = Math.ceil(55 / binHz), hi = Math.min(freqBuf.length - 2, Math.floor(4200 / binHz));
+  chroma.fill(0);
+  for (let k = lo; k <= hi; k++) {
+    const db = freqBuf[k];
+    if (db < floorDb || db < freqBuf[k - 1] || db < freqBuf[k + 1]) continue;
+    const p = 12 * Math.log2(k * binHz / S.a4) + 69, pr = Math.round(p), d = p - pr;
+    chroma[mod12(pr)] += Math.pow(10, (db - floorDb) / 20) * Math.exp(-(d * d) / 0.06);
+  }
+  let mx = 0;
+  for (let i = 0; i < 12; i++) if (chroma[i] > mx) mx = chroma[i];
+  for (let i = 0; i < 12; i++) {
+    chroma[i] = mx > 0 ? chroma[i] / mx : 0;
+    chromaAvg[i] += ((strength > 0 ? chroma[i] : 0) - chromaAvg[i]) * 0.1;
+  }
+}
+// Chord templates include each tone's first six overtones (decaying by 0.6), so a triad's
+// own overtones (E's third partial is a B) don't get mistaken for an added seventh.
+const TEMPLATES = (() => {
+  const partial = new Float64Array(12);
+  for (let h = 1; h <= 6; h++) partial[mod12(Math.round(12 * Math.log2(h)))] += Math.pow(0.6, h - 1);
+  const all = [];
+  for (let r = 0; r < 12; r++) for (let c = 0; c < CHORDS.length; c++) {
+    const t = new Float64Array(12);
+    CHORDS[c].iv.forEach((iv, j) => { const w = j === 0 ? 1 : j < 3 ? 0.9 : 0.8; for (let k = 0; k < 12; k++) t[mod12(r + iv + k)] += partial[k] * w; });
+    let n = 0; for (let k = 0; k < 12; k++) n += t[k] * t[k];
+    n = Math.sqrt(n); for (let k = 0; k < 12; k++) t[k] /= n;
+    all.push(t);
+  }
+  return all;
+})();
+function chordScores() {
+  let norm = 0;
+  for (let i = 0; i < 12; i++) norm += chromaAvg[i] * chromaAvg[i];
+  norm = Math.sqrt(norm);
+  const out = [];
+  for (let r = 0; r < 12; r++) for (let c = 0; c < CHORDS.length; c++) {
+    const t = TEMPLATES[r * CHORDS.length + c]; let dot = 0;
+    for (let k = 0; k < 12; k++) dot += chromaAvg[k] * t[k];
+    out.push({ r, c, cos: norm > 0.05 ? dot / norm : 0 });
+  }
+  return out;
+}
+
+/* ---------- Canvas setup ---------- */
+const FONT = 'ui-rounded, "SF Pro Rounded", -apple-system, system-ui, "Segoe UI", sans-serif';
+const MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+const COL = { bg: '#07080c', line: 'rgba(190,200,235,0.13)', fg: '#eef1fa', muted: '#8c94ad', good: '#5ef0a2', off: '#ff9a62' };
+const track = document.getElementById('track');
+const panels = Array.from(document.querySelectorAll('.panel'));
+const canv = panels.map(p => p.querySelector('canvas'));
+const ctxs = canv.map(c => c && c.getContext('2d')); // the Practice panel has no canvas
+let W = 1, H = 1, dpr = 1, current = 0;
+
+const tLayer = document.createElement('canvas'), tctx = tLayer.getContext('2d');
+// Glow for the Trace line: a second canvas on top of the Trace panel gets an exact copy of
+// the line each frame, and CSS blurs it and screens it over the picture. That gives an even
+// halo of the line's own colours while the line underneath stays sharp.
+const glowCanvas = document.getElementById('traceGlow'), glowCtx = glowCanvas.getContext('2d');
+const fall = document.createElement('canvas'), fctx = fall.getContext('2d');
+let fallMap = null, fallRow = null, tPrev = null;
+const GUT = 46;
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const r = panels[0].getBoundingClientRect();
+  W = Math.max(1, r.width); H = Math.max(1, r.height);
+  canv.forEach(c => { if (c) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); } });
+  ctxs.forEach(x => x && x.setTransform(dpr, 0, 0, dpr, 0, 0));
+  tLayer.width = Math.max(1, Math.round((W - GUT - 8) * dpr)); tLayer.height = Math.max(1, Math.round(H * dpr)); tPrev = null;
+  glowCanvas.width = Math.round(W * dpr); glowCanvas.height = Math.round(H * dpr);
+  glowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  buildFall();
+  track.scrollLeft = current * track.clientWidth;
+}
+function buildFall() {
+  const fw = Math.max(1, Math.ceil(W / 2)), fh = Math.max(1, Math.ceil(H / 2));
+  fall.width = fw; fall.height = fh;
+  fctx.fillStyle = COL.bg; fctx.fillRect(0, 0, fw, fh);
+  const sr = ac ? ac.sampleRate : 48000, binHz = sr / FFT_SIZE;
+  fallMap = { bin: new Int32Array(fw), rgb: new Uint8Array(fw * 3) };
+  for (let x = 0; x < fw; x++) {
+    const f = 40 * Math.pow(4200 / 40, x / Math.max(1, fw - 1));
+    fallMap.bin[x] = Math.min(FFT_SIZE / 2 - 1, Math.round(f / binHz));
+    const pc = mod12(Math.round(12 * Math.log2(f / 440) + 69));
+    const [r, g, b] = hslToRgb(hue(pc) / 360, 0.85, 0.58);
+    fallMap.rgb[x * 3] = r; fallMap.rgb[x * 3 + 1] = g; fallMap.rgb[x * 3 + 2] = b;
+  }
+  fallRow = fctx.createImageData(fw, 1);
+}
+function hslToRgb(h, s, l) {
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+  const f = t => { t = (t + 1) % 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; };
+  return [Math.round(f(h + 1 / 3) * 255), Math.round(f(h) * 255), Math.round(f(h - 1 / 3) * 255)];
+}
+
+/* ---------- Layer updates (only while listening) ---------- */
+const traceY = v => { const top = 16, ph = H - 32; return top + ph - ((v + 0.5) / 12) * ph; };
+// The trace scrolls by time, not by frame: one screen width every TRACE_SECONDS, on any
+// screen and at any frame rate. Whole pixels are shifted and the remainder carried over.
+const TRACE_SECONDS = 10;
+let traceScroll = 0;
+function pushTrace(dt) {
+  const lw = tLayer.width, lh = tLayer.height;
+  traceScroll += lw / TRACE_SECONDS * dt;
+  const step = Math.floor(traceScroll);
+  traceScroll -= step;
+  if (step > 0) {
+    tctx.globalCompositeOperation = 'copy';
+    tctx.drawImage(tLayer, -step, 0);
+    tctx.globalCompositeOperation = 'source-over';
+    tctx.clearRect(lw - step, 0, step, lh);
+  }
+  if (voice && frameNow - voiceAt < 100) {
+    const v = voice.pc + voice.cents / 100, y = traceY(v) * dpr, x = lw - 2 * dpr;
+    if (tPrev && Math.abs(v - tPrev.v) < 5) {
+      // Uncertain or quiet moments are drawn faint, the first few frames of a sound fade in,
+      // and fast leaps between frames become thin faint connectors, as a voice sounds.
+      const leap = Math.abs(v - tPrev.v) > 1.5;
+      const a = (0.2 + 0.8 * voice.conf) * Math.min(1, (voice.age + 1) / 6) * (leap ? 0.35 : 1);
+      tctx.lineCap = 'round'; tctx.lineJoin = 'round';
+      tctx.strokeStyle = traceColor(v, a); tctx.lineWidth = (leap ? 2 : 3) * dpr;
+      segment(tctx, x - step, tPrev.y, x, y);
+    }
+    tPrev = { y, v };
+  } else tPrev = null;
+}
+// Trace colours follow pitch continuously around the colour wheel (one octave = one turn),
+// so the line shades gradually as the voice slides instead of switching colour at each note.
+function traceColor(v, a) { return `hsla(${(((v % 12) + 12) % 12) * 30 + 8},85%,66%,${a})`; }
+function segment(x, x0, y0, x1, y1) { x.beginPath(); x.moveTo(x0, y0); x.lineTo(x1, y1); x.stroke(); }
+function pushFall() {
+  if (!fallMap) return;
+  const fw = fall.width, fh = fall.height, d = fallRow.data, floorDb = S.gate - 28;
+  fctx.drawImage(fall, 0, -1);
+  for (let x = 0; x < fw; x++) {
+    let t = (freqBuf[fallMap.bin[x]] - floorDb) / 46;
+    t = t <= 0 ? 0 : t >= 1 ? 1 : t * t;
+    d[x * 4] = fallMap.rgb[x * 3] * t + 7 * (1 - t);
+    d[x * 4 + 1] = fallMap.rgb[x * 3 + 1] * t + 8 * (1 - t);
+    d[x * 4 + 2] = fallMap.rgb[x * 3 + 2] * t + 12 * (1 - t);
+    d[x * 4 + 3] = 255;
+  }
+  fctx.putImageData(fallRow, 0, fh - 1);
+}
+
+/* ---------- Drawing helpers ---------- */
+function clear(x) { x.fillStyle = COL.bg; x.fillRect(0, 0, W, H); }
+function text(x, str, px, py, size, weight, color, align, font) {
+  x.font = `${weight} ${size}px ${font || FONT}`; x.fillStyle = color; x.textAlign = align || 'left'; x.textBaseline = 'middle';
+  x.fillText(str, px, py);
+}
+function centsLabel(c) { const r = Math.round(c); return r === 0 ? '0¢' : (r > 0 ? '+' : '−') + Math.abs(r) + '¢'; }
+function tuneColor(c) { return Math.abs(c) <= S.tol ? COL.good : COL.off; }
+function hint(x, str) { text(x, str, W / 2, H / 2, 15, 600, COL.muted, 'center'); }
+
+/* ---------- 1. Trace ---------- */
+function drawTrace(x) {
+  clear(x);
+  const fresh = voice && frameNow - voiceAt < 100, cur = voice && frameNow - voiceAt < 700 ? voice : null;
+  for (let pc = 0; pc < 12; pc++) {
+    const y = traceY(pc), on = cur && cur.pc === pc;
+    x.strokeStyle = COL.line; x.lineWidth = 1;
+    segment(x, GUT, y, W - 8, y);
+    text(x, noteName(pc), 12, y, 15, on ? 800 : 600, on ? traceColor(pc, 1) : COL.muted);
+  }
+  const lw = tLayer.width / dpr, v = fresh ? voice.pc + voice.cents / 100 : 0;
+  x.drawImage(tLayer, GUT, 0, lw, tLayer.height / dpr);
+  // Older singing fades out towards the left edge.
+  const fade = x.createLinearGradient(GUT, 0, GUT + lw * 0.45, 0);
+  fade.addColorStop(0, 'rgba(7,8,12,0.85)'); fade.addColorStop(1, 'rgba(7,8,12,0)');
+  x.fillStyle = fade; x.fillRect(GUT, 0, lw * 0.45, H);
+  if (fresh) { x.fillStyle = traceColor(v, 1); x.beginPath(); x.arc(GUT + lw - 2, traceY(v), 4, 0, Math.PI * 2); x.fill(); }
+  // Same line and dot, faded the same way, onto the glow canvas (CSS blurs it).
+  glowCtx.clearRect(0, 0, W, H);
+  glowCtx.drawImage(tLayer, GUT, 0, lw, tLayer.height / dpr);
+  if (fresh) { glowCtx.fillStyle = traceColor(v, 1); glowCtx.beginPath(); glowCtx.arc(GUT + lw - 2, traceY(v), 4, 0, Math.PI * 2); glowCtx.fill(); }
+  const gf = glowCtx.createLinearGradient(GUT, 0, GUT + lw * 0.45, 0);
+  gf.addColorStop(0, 'rgba(0,0,0,0.85)'); gf.addColorStop(1, 'rgba(0,0,0,0)');
+  glowCtx.globalCompositeOperation = 'destination-out';
+  glowCtx.fillStyle = gf; glowCtx.fillRect(GUT, 0, lw * 0.45, H);
+  glowCtx.globalCompositeOperation = 'source-over';
+  if (cur) {
+    const label = `${noteName(cur.pc)}${S.names === 'sargam' ? '' : cur.oct}  ${centsLabel(cur.cents)}`;
+    x.font = `800 15px ${FONT}`;
+    const w = x.measureText(label).width + 22;
+    x.fillStyle = 'rgba(16,19,27,0.86)'; roundRect(x, W - w - 12, 10, w, 30, 15); x.fill();
+    text(x, label, W - 12 - w / 2, 25, 15, 800, tuneColor(cur.cents), 'center');
+  } else if (mode === 'idle') hint(x, 'Your singing draws here as a line');
+}
+
+/* ---------- 2. Chords ---------- */
+function drawChords(x) {
+  clear(x);
+  const sc = chordScores();
+  let best = sc[0];
+  for (const s of sc) if (s.cos > best.cos) best = s;
+  // A single note's overtones look like its major triad at about 75–80%; real chords score 85% and up.
+  const show = best.cos > 0.86 && chromaAvg.some(v => v > 0.3);
+  const name = show ? noteName(best.r, true) + CHORDS[best.c].sym : '—';
+  text(x, name, 20, 40, 40, 800, show ? col(best.r, 72, 1) : COL.muted);
+  const sub = show ? `Best match · ${Math.round(best.cos * 100)}%`
+    : held ? `Single note · ${noteName(held.pc)}${S.names === 'sargam' ? '' : held.oct}` : 'Play or strum a chord';
+  text(x, sub, 20, 74, 13, 600, COL.muted);
+  // Note energy strip
+  const sx = W - 20 - 12 * 14, sy = 30;
+  for (let pc = 0; pc < 12; pc++) {
+    const h = 6 + chromaAvg[pc] * 34;
+    x.fillStyle = chromaAvg[pc] > 0.05 ? col(pc, 60, 0.35 + chromaAvg[pc] * 0.65) : COL.line;
+    roundRect(x, sx + pc * 14, sy + 40 - h, 10, h, 3); x.fill();
+  }
+  // Grid
+  const top = 104, bottom = H - 34, cols = CHORDS.length;
+  const cell = Math.max(8, Math.min((W - GUT - 16) / cols, (bottom - top) / 12));
+  const gx = GUT + ((W - GUT - 16) - cell * cols) / 2, gy = top + ((bottom - top) - cell * 12) / 2;
+  for (let c = 0; c < cols; c++) text(x, CHORDS[c].head, gx + (c + 0.5) * cell, gy + cell * 12 + 16, 12, 700, COL.muted, 'center');
+  for (let row = 0; row < 12; row++) {
+    const pc = 11 - row, cy = gy + (row + 0.5) * cell;
+    text(x, noteName(pc, true), 14, cy, 13, 700, show && best.r === pc ? col(pc, 72, 1) : COL.muted);
+    for (let c = 0; c < cols; c++) {
+      const s = sc[pc * cols + c], v = clamp((s.cos - 0.6) / 0.38, 0, 1), cx = gx + (c + 0.5) * cell;
+      x.fillStyle = COL.line; x.beginPath(); x.arc(cx, cy, 1.6, 0, Math.PI * 2); x.fill();
+      if (v > 0.02) {
+        x.fillStyle = col(pc, 58, 0.25 + 0.75 * v * v);
+        x.beginPath(); x.arc(cx, cy, cell * 0.42 * v * v + 1, 0, Math.PI * 2); x.fill();
+      }
+      if (show && s === best) { x.strokeStyle = COL.fg; x.lineWidth = 2; x.beginPath(); x.arc(cx, cy, cell * 0.46, 0, Math.PI * 2); x.stroke(); }
+    }
+  }
+}
+
+/* ---------- 3. Note ---------- */
+function drawNote(x) {
+  clear(x);
+  x.imageSmoothingEnabled = true;
+  x.drawImage(fall, 0, 0, W, H);
+  const g = x.createRadialGradient(W / 2, H * 0.45, 10, W / 2, H * 0.45, Math.max(W, H) * 0.6);
+  g.addColorStop(0, 'rgba(7,8,12,0.78)'); g.addColorStop(0.55, 'rgba(7,8,12,0.45)'); g.addColorStop(1, 'rgba(7,8,12,0.1)');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  const cy = H * 0.42, big = Math.min(W * 0.34, 150);
+  if (held) {
+    const nm = noteName(held.pc), oct = S.names === 'sargam' ? NAMES.sharp[held.pc] + held.oct : String(held.oct);
+    x.font = `800 ${big}px ${FONT}`;
+    const w = x.measureText(nm).width;
+    text(x, nm, W / 2 - 14, cy, big, 800, col(held.pc, 74, 1), 'center');
+    text(x, oct, W / 2 + w / 2 - 6, cy + big * 0.28, big * 0.32, 700, COL.fg, 'left');
+    text(x, `${held.freq.toFixed(1)} Hz`, W / 2, cy + big * 0.72, 24, 600, COL.fg, 'center', MONO);
+    text(x, centsLabel(held.cents) + (Math.abs(held.cents) <= S.tol ? '  in tune' : held.cents < 0 ? '  flat' : '  sharp'), W / 2, cy + big * 0.72 + 34, 15, 700, tuneColor(held.cents), 'center');
+  } else {
+    text(x, '—', W / 2, cy, big * 0.8, 800, COL.muted, 'center');
+    text(x, mode === 'idle' ? 'Frequencies appear behind the note' : 'Listening…', W / 2, cy + big * 0.72, 15, 600, COL.muted, 'center');
+  }
+  // Cents bar
+  const bw = Math.min(W - 64, 320), bx = (W - bw) / 2, by = H - 64;
+  x.fillStyle = 'rgba(190,200,235,0.12)'; roundRect(x, bx, by, bw, 8, 4); x.fill();
+  const tw = bw * S.tol / 100;
+  x.fillStyle = 'rgba(94,240,162,0.35)'; roundRect(x, bx + bw / 2 - tw, by, tw * 2, 8, 4); x.fill();
+  if (held) {
+    const mx = bx + bw / 2 + clamp(held.cents, -50, 50) / 50 * (bw / 2);
+    x.fillStyle = tuneColor(held.cents); x.beginPath(); x.arc(mx, by + 4, 9, 0, Math.PI * 2); x.fill();
+  }
+  text(x, '−50', bx, by + 26, 11, 600, COL.muted, 'left', MONO);
+  text(x, '+50', bx + bw, by + 26, 11, 600, COL.muted, 'right', MONO);
+}
+
+/* ---------- 4. Strings ---------- */
+let stringYs = [], pluckedAt = -1, pluckedIdx = -1;
+function drawStrings(x, now) {
+  clear(x);
+  const st = currentStrings(), n = st.notes.length;
+  const top = 78, bottom = H - 82, left = 70, right = W - 22, mid = (left + right) / 2, half = (right - left) / 2;
+  const gap = n > 1 ? (bottom - top) / (n - 1) : 0;
+  const minM = Math.min(...st.notes), maxM = Math.max(...st.notes);
+  let act = -1, actC = 0;
+  if (held) {
+    let bestAbs = Infinity;
+    st.notes.forEach((m, i) => { const c = 1200 * Math.log2(held.freq / targetHz(m)); if (Math.abs(c) < bestAbs) { bestAbs = Math.abs(c); act = i; actC = c; } });
+    if (bestAbs > 300) act = -1;
+  }
+  const tw = half * S.tol / 50;
+  x.fillStyle = 'rgba(94,240,162,0.10)'; x.fillRect(mid - tw, top - 26, tw * 2, bottom - top + 52);
+  x.strokeStyle = 'rgba(190,200,235,0.25)'; x.lineWidth = 1; x.setLineDash([3, 5]); segment(x, mid, top - 26, mid, bottom + 26); x.setLineDash([]);
+  text(x, 'flat', left + 6, top - 40, 12, 700, COL.muted);
+  text(x, 'sharp', right - 6, top - 40, 12, 700, COL.muted, 'right');
+  stringYs = [];
+  st.notes.forEach((m, i) => {
+    const y = n > 1 ? top + i * gap : H / 2;
+    stringYs.push(y);
+    const pc = mod12(m), on = i === act, plucked = i === pluckedIdx && now - pluckedAt < 1500;
+    const thick = 1.2 + 3.6 * (maxM === minM ? 0.5 : (maxM - m) / (maxM - minM));
+    x.strokeStyle = on ? col(pc, 66, 1) : plucked ? col(pc, 60, 0.8) : 'rgba(205,210,230,0.42)';
+    x.lineWidth = thick;
+    if (on && strength > 0) {
+      const amp = 3.5 * strength * (Math.abs(actC) <= S.tol ? 0.35 : 1);
+      x.beginPath();
+      for (let px = left; px <= right; px += 4) {
+        const env = Math.sin(Math.PI * (px - left) / (right - left));
+        const py = y + Math.sin(px * 0.09 + now * 0.045) * amp * env;
+        px === left ? x.moveTo(px, py) : x.lineTo(px, py);
+      }
+      x.stroke();
+    } else segment(x, left, y, right, y);
+    text(x, `${noteName(pc)}${S.names === 'sargam' ? '' : octaveOf(m)}`, 16, y, 17, on ? 800 : 700, on ? col(pc, 74, 1) : COL.fg);
+    if (on) {
+      const bx = mid + clamp(actC, -50, 50) / 50 * half, good = Math.abs(actC) <= S.tol;
+      x.fillStyle = col(pc, 60, 0.3); x.beginPath(); x.arc(bx, y, 16, 0, Math.PI * 2); x.fill();
+      x.fillStyle = good ? COL.good : col(pc, 70, 1); x.beginPath(); x.arc(bx, y, 9, 0, Math.PI * 2); x.fill();
+      text(x, good ? 'in tune' : centsLabel(actC), clamp(bx, left + 30, right - 30), y - 26, 13, 800, good ? COL.good : COL.fg, 'center');
+    }
+  });
+  text(x, st.label, W / 2, H - 46, 15, 800, COL.fg, 'center');
+  text(x, held && act < 0 ? 'Not close to any string' : 'Tap a string to hear its note', W / 2, H - 24, 13, 600, COL.muted, 'center');
+}
+
+/* ---------- 5. Needle ---------- */
+let needle = 0, needleV = 0, strobe = 0;
+function updateNeedle(dt) {
+  const target = held ? clamp(held.cents, -50, 50) : 0, k = 90, damp = 2 * Math.sqrt(k) * 0.85;
+  needleV += (k * (target - needle) - damp * needleV) * dt;
+  needle += needleV * dt;
+  if (held) strobe += held.cents * dt * 0.08;
+}
+function drawNeedle(x) {
+  clear(x);
+  const r = Math.max(60, Math.min(W * 0.42, H * 0.36)), cx = W / 2;
+  const cy = Math.max(24, (H - (r + 230)) / 2) + r + 30; // centre the dial, strobe and readout as one block
+  const ang = c => -Math.PI / 2 + (c / 50) * (Math.PI / 3);
+  x.lineCap = 'round';
+  x.strokeStyle = 'rgba(94,240,162,0.45)'; x.lineWidth = 8;
+  x.beginPath(); x.arc(cx, cy, r, ang(-S.tol), ang(S.tol)); x.stroke();
+  for (let c = -50; c <= 50; c += 5) {
+    const a = ang(c), major = c % 10 === 0, len = major ? 16 : 8;
+    x.strokeStyle = major ? 'rgba(235,240,250,0.85)' : 'rgba(190,200,235,0.4)'; x.lineWidth = major ? 2 : 1.4;
+    segment(x, cx + Math.cos(a) * (r - len), cy + Math.sin(a) * (r - len), cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    if (major) text(x, c === 0 ? '0' : (c > 0 ? '+' : '−') + Math.abs(c), cx + Math.cos(a) * (r + 18), cy + Math.sin(a) * (r + 18), 12, 600, COL.muted, 'center', MONO);
+  }
+  const a = ang(needle), nc = held ? tuneColor(held.cents) : 'rgba(140,148,173,0.6)';
+  x.strokeStyle = held ? (Math.abs(held.cents) <= S.tol ? 'rgba(94,240,162,0.25)' : 'rgba(255,154,98,0.25)') : 'transparent';
+  x.lineWidth = 9; segment(x, cx, cy, cx + Math.cos(a) * (r - 6), cy + Math.sin(a) * (r - 6));
+  x.strokeStyle = nc; x.lineWidth = 3; segment(x, cx, cy, cx + Math.cos(a) * (r - 6), cy + Math.sin(a) * (r - 6));
+  x.fillStyle = COL.fg; x.beginPath(); x.arc(cx, cy, 6, 0, Math.PI * 2); x.fill();
+  // Strobe band: stripes stand still when the note is in tune and drift the way you need to turn.
+  const bw = r * 2, bh = 46, bx = cx - r, by = cy + 26;
+  x.save(); roundRect(x, bx, by, bw, bh, 12); x.clip();
+  x.fillStyle = '#0d1018'; x.fillRect(bx, by, bw, bh);
+  const sw = 14, off = ((strobe % 1) + 1) % 1 * sw * 2;
+  x.fillStyle = held ? col(held.pc, 62, 0.85) : 'rgba(190,200,235,0.12)';
+  for (let sx = bx - sw * 2 + off; sx < bx + bw; sx += sw * 2) x.fillRect(sx, by, sw, bh);
+  const fade = x.createLinearGradient(bx, 0, bx + bw, 0);
+  fade.addColorStop(0, 'rgba(7,8,12,1)'); fade.addColorStop(0.18, 'rgba(7,8,12,0)'); fade.addColorStop(0.82, 'rgba(7,8,12,0)'); fade.addColorStop(1, 'rgba(7,8,12,1)');
+  x.fillStyle = fade; x.fillRect(bx, by, bw, bh);
+  x.restore();
+  const ty = by + bh + 58;
+  if (held) {
+    text(x, `${noteName(held.pc)}${S.names === 'sargam' ? '' : held.oct}`, W / 2, ty, 56, 800, col(held.pc, 74, 1), 'center');
+    text(x, `${held.freq.toFixed(1)} Hz · ${centsLabel(held.cents)}`, W / 2, ty + 46, 17, 600, COL.fg, 'center', MONO);
+  } else {
+    text(x, '—', W / 2, ty, 48, 800, COL.muted, 'center');
+    text(x, mode === 'idle' ? 'Needle and strobe tuner' : 'Play a single note', W / 2, ty + 46, 15, 600, COL.muted, 'center');
+  }
+}
+function roundRect(x, rx, ry, rw, rh, rr) {
+  x.beginPath();
+  if (x.roundRect) { x.roundRect(rx, ry, rw, rh, rr); return; }
+  x.moveTo(rx + rr, ry); x.arcTo(rx + rw, ry, rx + rw, ry + rh, rr); x.arcTo(rx + rw, ry + rh, rx, ry + rh, rr);
+  x.arcTo(rx, ry + rh, rx, ry, rr); x.arcTo(rx, ry, rx + rw, ry, rr); x.closePath();
+}
+
+/* ---------- Loop ---------- */
+const RENDER = [drawTrace, drawChords, drawStrings, drawNeedle];
+let lastT = 0, lastSpoken = 0, frameNow = 0;
+function frame(t) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, lastT ? (t - lastT) / 1000 : 0.016); lastT = t; frameNow = t;
+  if ((mode === 'mic' || mode === 'test') && analyser) {
+    if (testKind && TESTS[testKind] && TESTS[testKind].glide && testOsc[0]) {
+      const f = 110 * Math.pow(2, 1 + Math.sin(ac.currentTime * 0.35));
+      testOsc[0].frequency.setTargetAtTime(f, ac.currentTime, 0.05);
+    }
+    if (testKind && TESTS[testKind] && TESTS[testKind].vocal && testOsc[0]) {
+      const tt = ac.currentTime, note = MELODY[Math.floor(tt / 0.9) % MELODY.length];
+      const cents = 22 * Math.sin(tt * 2 * Math.PI * 5.5) * Math.min(1, (tt % 0.9) / 0.35);
+      testOsc[0].frequency.setTargetAtTime(440 * Math.pow(2, (note - 69 + cents / 100) / 12), tt, 0.03);
+    }
+    analyseFrame(t);
+    pushTrace(dt);
+    pushFall();
+    if (prac.state === 'rec') practiceFrame(t);
+  } else { live = null; held = null; voice = null; chromaAvg.fill(0); strength = 0; if (prac.state === 'rec') finishPractice(); }
+  updateNeedle(dt);
+  const pos = track.scrollLeft / Math.max(1, track.clientWidth);
+  const a = Math.floor(pos), b = Math.ceil(pos);
+  if (section !== 'practice') for (const i of new Set([a, b])) if (i >= 0 && i < RENDER.length) RENDER[i](ctxs[i], t);
+  if (held && t - lastSpoken > 1500) {
+    lastSpoken = t;
+    document.getElementById('live').textContent = `${noteName(held.pc)} ${held.oct}, ${centsLabel(held.cents).replace('¢', ' cents')}`;
+  }
+  window.prism.held = held;
+  window.prism.voice = voice && frameNow - voiceAt < 100 ? voice : null;
+  window.prism.voiceSal = voiceSal;
+}
+
+/* ---------- UI wiring ---------- */
+const chip = document.getElementById('chip'), chipText = document.getElementById('chipText');
+const powerBtn = document.getElementById('powerBtn'), startCard = document.getElementById('startCard'), startError = document.getElementById('startError');
+const tabs = Array.from(document.querySelectorAll('.tab'));
+function setMode(m) {
+  mode = m;
+  chip.dataset.state = m;
+  chipText.textContent = m === 'mic' ? 'Listening' : m === 'test' ? 'Test tone' : 'Not listening';
+  powerBtn.setAttribute('aria-label', m === 'idle' ? 'Start listening' : 'Stop');
+  powerBtn.style.color = m === 'idle' ? '' : 'var(--danger)';
+  startCard.hidden = m !== 'idle';
+  if (m !== 'idle') keepAwake();
+}
+function showStart(msg) {
+  startCard.hidden = false;
+  startError.hidden = !msg; startError.textContent = msg || '';
+}
+function micErrorText(e) {
+  if (e && e.name === 'Insecure') return 'The microphone only works when Prism is opened from an https:// address.';
+  if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) return 'Microphone access is blocked. In Safari, tap aA in the address bar, then Website Settings, and set Microphone to Allow. Then try again.';
+  if (e && e.name === 'NotFoundError') return 'No microphone was found on this device.';
+  return 'The microphone could not start. Close other apps that use it and try again.';
+}
+async function onStart() {
+  startError.hidden = true;
+  try { ensureCtx(); await startMic(); }
+  catch (e) { stop(); showStart(micErrorText(e)); }
+}
+document.getElementById('startBtn').addEventListener('click', onStart);
+document.getElementById('testBtn').addEventListener('click', () => startTest(S.test));
+powerBtn.addEventListener('click', () => { if (mode === 'idle') onStart(); else { stop(); showStart(''); } });
+
+function setTab(i, scroll) {
+  current = clamp(i, 0, TABS.length - 1);
+  tabs.forEach((b, k) => b.setAttribute('aria-selected', String(k === current)));
+  if (section !== 'practice') document.getElementById('modeName').textContent = TABS[current];
+  if (scroll) track.scrollTo({ left: current * track.clientWidth, behavior: 'smooth' });
+  try { localStorage.setItem('prism.tab', TABS[current]); } catch (e) {}
+}
+tabs.forEach((b, i) => b.addEventListener('click', () => setTab(i, true)));
+// Two pages: Tune (the five tuner views) and Practice.
+let section = 'tune';
+function setSection(m) {
+  section = m === 'practice' ? 'practice' : 'tune';
+  document.getElementById('app').dataset.mode = section;
+  document.querySelectorAll('.section-btn').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === section)));
+  document.getElementById('modeName').textContent = section === 'practice' ? 'Practice' : TABS[current];
+  if (section === 'tune') { resize(); track.scrollLeft = current * track.clientWidth; }
+  try { localStorage.setItem('prism.section', section); } catch (e) {}
+}
+document.querySelectorAll('.section-btn').forEach(b => b.addEventListener('click', () => setSection(b.dataset.mode)));
+track.addEventListener('scroll', () => {
+  const i = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+  if (i !== current) setTab(i, false);
+}, { passive: true });
+document.addEventListener('keydown', e => {
+  if (!document.getElementById('sheet').hidden) { if (e.key === 'Escape') closeSheet(); return; }
+  if (section === 'practice') return;
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (e.key === 'ArrowRight') setTab(current + 1, true);
+  if (e.key === 'ArrowLeft') setTab(current - 1, true);
+});
+
+// Tap a string to hear it
+document.getElementById('stringsCanvas').addEventListener('click', e => {
+  const rect = e.currentTarget.getBoundingClientRect(), y = e.clientY - rect.top;
+  if (!stringYs.length) return;
+  let idx = 0;
+  stringYs.forEach((sy, i) => { if (Math.abs(sy - y) < Math.abs(stringYs[idx] - y)) idx = i; });
+  if (Math.abs(stringYs[idx] - y) > 40) return;
+  pluck(currentStrings().notes[idx], idx);
+});
+function pluck(midi, idx) {
+  ensureCtx();
+  const f = targetHz(midi), t0 = ac.currentTime;
+  const o1 = ac.createOscillator(), o2 = ac.createOscillator(), lp = ac.createBiquadFilter(), g = ac.createGain(), g2 = ac.createGain();
+  o1.type = 'triangle'; o2.type = 'sawtooth'; o1.frequency.value = f; o2.frequency.value = f; g2.gain.value = 0.22;
+  lp.type = 'lowpass'; lp.frequency.setValueAtTime(Math.min(8000, f * 9), t0); lp.frequency.exponentialRampToValueAtTime(Math.max(180, f * 1.6), t0 + 1.8);
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.4, t0 + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.4);
+  o1.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(ac.destination);
+  o1.start(t0); o2.start(t0); o1.stop(t0 + 2.5); o2.stop(t0 + 2.5);
+  pluckedIdx = idx; pluckedAt = performance.now();
+}
+
+// Keep the screen on while listening
+let wakeLock = null;
+async function keepAwake() {
+  try { if ('wakeLock' in navigator && document.visibilityState === 'visible' && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && mode !== 'idle') { keepAwake(); if (ac && ac.state !== 'running') ac.resume(); }
+});
+
+/* ---------- Settings sheet ---------- */
+const sheet = document.getElementById('sheet');
+const el = id => document.getElementById(id);
+function fillSelect(sel, items) { sel.innerHTML = ''; items.forEach(([v, l]) => { const o = document.createElement('option'); o.value = v; o.textContent = l; sel.appendChild(o); }); }
+fillSelect(el('setInstrument'), INSTR.map(i => [i.id, i.label]));
+fillSelect(el('setTemp'), Object.entries(TEMPS).map(([k, v]) => [k, v.label]));
+fillSelect(el('setKey'), NAMES.sharp.map((n, i) => [String(i), n]));
+fillSelect(el('setTest'), Object.entries(TESTS).map(([k, v]) => [k, v.label]));
+function syncForm() {
+  el('setInstrument').value = S.instrument; el('setCustomNotes').value = S.customNotes;
+  el('setA4').value = S.a4; el('setTemp').value = S.temperament; el('setKey').value = String(S.key);
+  el('setCustomTemp').value = S.customTemp; el('setNames').value = S.names; el('setTol').value = String(S.tol);
+  el('setGate').value = S.gate; el('gateValue').textContent = `${S.gate} dB`; el('setTest').value = S.test; el('setVoice').value = S.voice;
+  el('customNotesRow').hidden = el('customNotesHint').hidden = S.instrument !== 'custom';
+  el('customTempRow').hidden = S.temperament !== 'custom';
+  el('sargamHint').hidden = S.names !== 'sargam';
+}
+function changed() { refreshTemp(); saveSettings(); syncForm(); }
+el('setInstrument').addEventListener('change', e => { S.instrument = e.target.value; changed(); });
+el('setCustomNotes').addEventListener('input', e => { S.customNotes = e.target.value; saveSettings(); });
+el('setA4').addEventListener('change', e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) S.a4 = clamp(Math.round(v * 10) / 10, 400, 480); changed(); });
+document.querySelectorAll('.stepper button').forEach(b => b.addEventListener('click', () => { S.a4 = clamp(Math.round((S.a4 + parseFloat(b.dataset.step)) * 10) / 10, 400, 480); changed(); }));
+el('setTemp').addEventListener('change', e => { S.temperament = e.target.value; changed(); });
+el('setKey').addEventListener('change', e => { S.key = parseInt(e.target.value, 10) || 0; changed(); });
+el('setCustomTemp').addEventListener('input', e => { S.customTemp = e.target.value; refreshTemp(); saveSettings(); });
+el('setNames').addEventListener('change', e => { S.names = e.target.value; changed(); });
+el('setTol').addEventListener('change', e => { S.tol = parseFloat(e.target.value) || 5; changed(); });
+el('setGate').addEventListener('input', e => { S.gate = parseInt(e.target.value, 10); el('gateValue').textContent = `${S.gate} dB`; saveSettings(); });
+el('setTest').addEventListener('change', e => { S.test = e.target.value; saveSettings(); });
+el('setVoice').addEventListener('change', e => { S.voice = e.target.value; voice = null; saveSettings(); });
+el('playTest').addEventListener('click', () => { startTest(S.test); closeSheet(); });
+el('resetSettings').addEventListener('click', () => { S = Object.assign({}, DEFAULTS); changed(); });
+function openSheet() { syncForm(); sheet.hidden = false; el('closeSheet').focus(); }
+function closeSheet() { sheet.hidden = true; el('settingsBtn').focus(); }
+el('settingsBtn').addEventListener('click', openSheet);
+el('closeSheet').addEventListener('click', closeSheet);
+sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); });
+
+/* ---------- Practice: sing or play a pattern, then score it ---------- */
+/* practice-core:start (pure functions, also run by tools/practice-harness.js) */
+// Pattern notes are semitones above Sa (0 = Sa, 12 = upper Sa, -1 = lower Ni).
+const SCALE = [0, 2, 4, 5, 7, 9, 11, 12];
+function pGroups(n) {
+  const up = [], down = [], rev = SCALE.slice().reverse();
+  for (let i = 0; i + n <= SCALE.length; i++) for (let k = 0; k < n; k++) up.push(SCALE[i + k]);
+  for (let i = 0; i + n <= rev.length; i++) for (let k = 0; k < n; k++) down.push(rev[i + k]);
+  return up.concat(down);
+}
+function pSkips() {
+  const up = [], down = [], rev = SCALE.slice().reverse();
+  for (let i = 0; i + 2 < SCALE.length; i++) up.push(SCALE[i], SCALE[i + 2]);
+  for (let i = 0; i + 2 < rev.length; i++) down.push(rev[i], rev[i + 2]);
+  return up.concat(down);
+}
+// Any figure of scale steps (e.g. [0, 1, 0] = Sa Re Sa) run up the scale from each note and back down.
+function pFigure(fig) {
+  const ext = [-5, -3, -1].map(x => x).concat(SCALE, [14, 16, 17, 19]), up = [], down = [];
+  const at = (i, k) => ext[i + 3 + k], top = Math.max(...fig), bot = Math.min(...fig);
+  for (let i = 0; i + top < SCALE.length && i + bot >= 0; i++) fig.forEach(k => up.push(at(i, k)));
+  for (let i = SCALE.length - 1; i - top >= 0 && i - bot < SCALE.length; i--) fig.forEach(k => down.push(at(i, -k)));
+  const all = up.concat(down);
+  if (all[all.length - 1] !== 0) all.push(0); // always come home to Sa
+  return all;
+}
+const PRESETS = [
+  { id: 'scale',   name: 'Scale up and down',              items: SCALE.concat(SCALE.slice().reverse().slice(1)) },
+  { id: 'groups3', name: 'Groups of 3 (Sa Re Ga, Re Ga Ma …)', items: pGroups(3) },
+  { id: 'groups4', name: 'Groups of 4 (Sa Re Ga Ma …)',     items: pGroups(4) },
+  { id: 'doubles', name: 'Double notes (Sa Sa, Re Re …)',   items: SCALE.flatMap(s => [s, s]).concat(SCALE.slice().reverse().slice(1).flatMap(s => [s, s])) },
+  { id: 'skips',   name: 'Skips (Sa Ga, Re Ma …)',          items: pSkips() },
+  { id: 'sapasa',  name: 'Sa Pa Sa',                        items: [0, 7, 12, 7, 0] },
+  { id: 'triples', name: 'Triple notes (Sa Sa Sa, Re Re Re …)', items: SCALE.flatMap(s => [s, s, s]).concat(SCALE.slice().reverse().slice(1).flatMap(s => [s, s, s])) },
+  { id: 'turn3',   name: 'Turns (Sa Re Sa, Re Ga Re …)',    items: pFigure([0, 1, 0]) },
+  { id: 'turn5',   name: 'Up and back (Sa Re Ga Re Sa …)', items: pFigure([0, 1, 2, 1, 0]) },
+  { id: 'groups5', name: 'Groups of 5 (Sa Re Ga Ma Pa …)',  items: pGroups(5) },
+  { id: 'zigzag',  name: 'Zigzag (Sa Ga Re Ma, Re Ma Ga Pa …)', items: pFigure([0, 2, 1, 3]) },
+  { id: 'bhupali', name: 'Bhupali aroh-avroh',              items: [0, 2, 4, 7, 9, 12, 9, 7, 4, 2, 0] },
+  { id: 'yaman',   name: 'Yaman aroh-avroh',                items: [-1, 2, 4, 6, 9, 11, 12, 11, 9, 7, 6, 4, 2, 0] },
+  { id: 'bhairav', name: 'Bhairav aroh-avroh',              items: [0, 1, 4, 5, 7, 8, 11, 12, 11, 8, 7, 5, 4, 1, 0] },
+  // "Mere Dholna" taan: k's notes, checked against the song (Sa = D there). Komal ni in the
+  // dha-ni turns, shuddh Ni going up to Sa; it ends low Pa Dha Ni back to Sa.
+  { id: 'dholna',  name: 'Mere Dholna taan',                items: [
+    11, 12, 11, 12, 11, 12, 11, 12, 9, 10, 9, 10, 9, 10, 7, 9, 7, 9, 7, 9,
+    4, 5, 7, 9, 11, 14, 12, 7, 11, 11, 12, 7, 11, 11, 12,
+    4, 5, 7, 9, 10, 9, 7, 9, 10, 9, 7, 9, 11, 12,
+    4, 5, 7, 9, 10, 9, 7, 9, 7, 5, 4, 5, 4, 2, 0, -5, -3, -1, 0] },
+  // The whole "Mere Dholna" sargam k gave (46 lines). Raag from the song: Sa Re Ga ma Pa Dha with
+  // both Ni (Khamaj family). Ni is shuddh when it rises to Sa (or Re), komal when it turns back down.
+  { id: 'dholnafull', name: 'Mere Dholna (full sargam)', items: [
+    11, 12, 11, 12, 11, 12, 11, 12,
+    9, 10, 9, 10, 9, 10, 9, 10,
+    7, 9, 7, 9, 7, 9, 7, 9,
+    4, 5, 7, 9, 11, 11, 12,
+    11, 12, 11, 12, 11, 12, 11, 12,
+    9, 10, 9, 10, 9, 10, 9, 10,
+    7, 9, 7, 9, 7, 9, 7, 9,
+    4, 5, 7, 9, 11, 11, 12,
+    7, 11, 11, 12, 7, 11, 11, 12,
+    7, 11, 11, 12, 7, 11, 11, 12,
+    7, 11, 11, 12, 7, 11, 11, 12,
+    7, 11, 11, 12, 7, 11, 11, 12,
+    4, 5, 7, 9, 10, 9, 7, 9,
+    10, 9, 7, 9, 11, 12,
+    4, 5, 7, 9, 10, 9, 7, 9,
+    10, 9, 7, 9, 11, 12,
+    4, 5, 7, 9, 10, 9, 7, 9,
+    7, 5, 4, 5, 4, 2, 0, -2,
+    -3, -1, 0, 4, 5, 4, 0, 4,
+    5, 7, 9, 7, 9, 11, 12,
+    4, 5, 7, 9, 10, 9, 7, 9,
+    7, 5, 4, 5, 4, 2, 0, -2,
+    -3, -1, 0, 4, 5, 4, 0, 4,
+    5, 7, 9, 7, 9, 11, 12,
+    11, 12, 11, 12, 11, 12, 11, 12, 11, 12,
+    9, 10, 9, 10, 9, 10, 9, 10, 9, 10,
+    4, 5, 7, 9, 10, 9, 7, 5,
+    4, 5, 7, 9, 10, 9, 7, 5,
+    4, 5, 7, 5, 4, 5, 4, 2,
+    0, 2, 0, -2, -3, -1, 0,
+    -3, -3, -1, -1, 0, 0, 4, 4, 5, 4,
+    0, 0, 4, 4, 5, 5, 9, 9, 10, 9,
+    9, 11, 12, 14, 12, 10, 9, 11,
+    12, 10, 9, 10, 9, 7, 5, 4,
+    5, 9, 11, 12, 9, 10, 9,
+    5, 4, 5, 4, 2, 0, -2, -3, -1,
+    0, 4, 5, 9, 11, 12,
+    10, 9, 7, 5, 4, 5, 4, 2, 0, -1,
+    0, 4, 5, 9, 11, 12,
+    10, 9, 7, 5, 4, 5, 4, 2, 0, -2,
+    -3, -3, -1, -1, 0, 0, 4, 4,
+    -1, -1, 0, 0, 4, 4, 5, 5,
+    0, 0, 4, 4, 5, 5, 9, 9,
+    4, 4, 5, 5, 9, 9, 11, 11,
+    5, 5, 9, 9, 11, 11, 12, 12,
+    -3, -3, -1, -1, 0, 0, 4] }
+];
+// Turn typed notes into semitones. Sargam: lowercase r g d n are komal, M' (or M#) is tivra Ma.
+// Do Re Mi is movable (Do = Sa). C D E are fixed notes, so those patterns are marked abs.
+// A + after a note means the upper octave, a - the lower one: "S+" is upper Sa, "N-" is lower Ni.
+function parsePattern(text, lang) {
+  const items = [], bad = [];
+  for (const tok of String(text).split(/[\s,|]+/).filter(Boolean)) {
+    let m, s = null;
+    if (lang === 'sargam' && (m = /^(sa|s|re|r|ga|g|ma|m|pa|p|dha|dh|d|ni|n)(['′#]?)([+\-]*)$/i.exec(tok))) {
+      const l = m[1][0], base = { s: 0, r: 2, g: 4, m: 5, p: 7, d: 9, n: 11 }[l.toLowerCase()];
+      s = base - ('rgdn'.includes(l) ? 1 : 0) + (l.toLowerCase() === 'm' && m[2] ? 1 : 0) + octShift(m[3]);
+    } else if (lang === 'solfege' && (m = /^(do|re|mi|fa|sol|so|la|ti|si)([#♯b♭]?)([+\-]*)$/i.exec(tok))) {
+      const base = { do: 0, re: 2, mi: 4, fa: 5, sol: 7, so: 7, la: 9, ti: 11, si: 11 }[m[1].toLowerCase()];
+      s = base + accShift(m[2]) + octShift(m[3]);
+    } else if (lang === 'letters' && (m = /^([A-Ga-g])([#♯b♭]?)([+\-]*)$/.exec(tok))) {
+      s = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 }[m[1].toLowerCase()] + accShift(m[2]) + octShift(m[3]);
+    }
+    if (s === null) bad.push(tok); else items.push(s);
+  }
+  return { items, bad, abs: lang === 'letters' };
+}
+function octShift(marks) { let o = 0; for (const ch of marks || '') o += ch === '+' ? 12 : -12; return o; }
+function accShift(a) { return a === '#' || a === '♯' ? 1 : a === 'b' || a === '♭' ? -1 : 0; }
+
+// Match a take to the pattern, whatever the speed. Each pattern note is a run of states the
+// singer moves through in order (at least MIN_F frames each, about 50 ms, so fast taans fit).
+// A Viterbi search finds the order-keeping split of the sung line into pattern notes that
+// fits best; skipping a note costs SKIP. Sound before the first note or after the last one
+// is set aside. Octave doesn't count: each point is compared in the octave nearest its note.
+// targets: [{ v: semitones above Sa }]. frames: [{ t, v: semitones above Sa or null }].
+// After a breath or a consonant ("Sa" starts with s), the voice comes in below the note and
+// slides up to it; on high notes that takes up to a quarter of a second and passes through the
+// notes below (high Sa can start near Dha). Those frames are the approach, not notes sung:
+// from the first voiced frame after a silence until the pitch settles (or 300 ms).
+// seg: the voiced frames since the silence. Returns how many leading frames are the approach.
+function approachLen(seg) {
+  const n = seg.length;
+  if (!n) return 0;
+  const t0 = seg[0].t, spread = w => Math.max(...w) - Math.min(...w);
+  // Until the voice settles (4 frames within 30 cents), at most 300 ms.
+  let k = n;
+  for (let i = 0; i < n; i++) {
+    if (seg[i].t - t0 > 300) { k = i; break; }
+    if (i >= 3 && spread(seg.slice(i - 3, i + 1).map(f => f.v)) < 0.3) { k = i - 3; break; }
+  }
+  // A scoop: the voice starts low, maybe rests there a moment, then glides up to the note
+  // within 350 ms. A fast run of notes also rises, but stops briefly on each note on the way.
+  const W = seg.filter(f => f.t - t0 <= 350);
+  if (W.length < 6) return k;
+  const v = W.map(f => f.v), m0 = v.slice(0, 3).sort((a, b) => a - b)[1];
+  let p = 0;
+  v.forEach((x, i) => { if (x > v[p]) p = i; });
+  const rise = v[p] - m0;
+  if (rise < 0.8 || rise > 5) return k;
+  const q = v.findIndex(x => x >= v[p] - 0.3);
+  let low = 0; while (low < q && Math.abs(v[low] - m0) < 0.3) low++;
+  if (W[Math.max(0, low - 1)].t - t0 >= 130) return k; // it started on a note held long enough to count
+  for (let i = 3; i + 6 <= q; i++) {
+    const w = v.slice(i, i + 6);
+    if (spread(w) < 0.3 && Math.min(...w) - m0 > 0.5 && v[p] - Math.max(...w) > 0.5) return k; // a note on the way up
+  }
+  return Math.max(k, q);
+}
+// Marks frames (with v, t; v null when silent) that are the approach after a silence.
+function markApproach(frames) {
+  let quiet = 3, seg = [];
+  const flush = () => { const k = approachLen(seg); seg.forEach((f, i) => { f.a = i < k; }); seg = []; };
+  frames.forEach(f => {
+    if (f.v === null) { quiet++; f.a = false; return; }
+    if (quiet >= 3) flush();
+    quiet = 0; seg.push(f);
+  });
+  flush();
+}
+const foldTo = (v, target) => v + 12 * Math.round((target - v) / 12);
+// partial: the take is still going; notes after the end point aren't counted as missed, and
+// pos says which pattern note the singer is on now.
+function alignTake(targets, frames, tol, partial) {
+  const all0 = frames.map(f => Object.assign({}, f));
+  markApproach(all0);
+  const V = all0.filter(f => f.v !== null), F = V.length, n = targets.length;
+  const MIN_F = 3, SKIP = 2, JUNK = 0.7, MAXSKIP = 3, NS = n * MIN_F + 2, AFTER = NS - 1, INF = 1e18;
+  const emit = (f, s) => {
+    if (s === 0 || s === AFTER) return JUNK;
+    const tg = targets[Math.floor((s - 1) / MIN_F)].v, d = Math.abs(foldTo(f.v, tg) - tg);
+    if (f.a) return Math.min(1, d * d, APPROACH); // a slide in after a breath says little
+    // When the singer pauses to breathe, the tanpura or harmonium (Sa or Pa) is heard on its own.
+    // That drone can sit inside any note after its first frames at low cost, and is left out when judging.
+    if ((s - 1) % MIN_F === MIN_F - 1 && isDrone(f, tg)) return Math.min(1, d * d, DRONE);
+    return Math.min(1, d * d);
+  };
+  const DRONE = 0.3, APPROACH = 0.3, near = (f, p, w = 0.25) => Math.abs(foldTo(f.v, p) - p) < w;
+  // A tanpura is heard as Sa, often with its Pa just before: a steady Pa only counts as drone
+  // when it runs straight into a drone Sa, so a sung Pa is never set aside.
+  const paDrone = new Uint8Array(F);
+  for (let t = 0; t < F;) {
+    if (!near(V[t], 0, 0.35) && !near(V[t], 7, 0.35)) { t++; continue; }
+    let e = t, sa = 0;
+    while (e < F && (near(V[e], 0, 0.35) || near(V[e], 7, 0.35))) { if (near(V[e], 0)) sa++; e++; }
+    if (sa >= 1) for (let k = t; k < e; k++) paDrone[k] = 1;
+    t = e;
+  }
+  const isDrone = (f, tg) => (near(f, 0) || (near(f, 7) && paDrone[V.indexOf(f)])) && !near(f, tg);
+  const notes = targets.map(() => ({ frames: [] }));
+  let pos = 0;
+  if (F && n) {
+    let cur = new Float64Array(NS).fill(INF), nxt = new Float64Array(NS);
+    const back = new Int32Array(F * NS).fill(-1);
+    cur[0] = emit(V[0], 0);
+    for (let j = 0; j < Math.min(n, MAXSKIP + 1); j++) cur[1 + j * MIN_F] = j * SKIP + emit(V[0], 1 + j * MIN_F);
+    for (let t = 1; t < F; t++) {
+      nxt.fill(INF);
+      const go = (from, to, c) => { if (c < nxt[to]) { nxt[to] = c; back[t * NS + to] = from; } };
+      for (let s = 0; s < NS; s++) {
+        const c = cur[s];
+        if (c >= INF) continue;
+        if (s === 0) {
+          go(0, 0, c);
+          for (let j = 0; j < Math.min(n, MAXSKIP + 1); j++) go(0, 1 + j * MIN_F, c + j * SKIP);
+        } else if (s === AFTER) go(s, s, c);
+        else {
+          const i = Math.floor((s - 1) / MIN_F), k = (s - 1) % MIN_F;
+          if (k < MIN_F - 1) go(s, s + 1, c);
+          else {
+            go(s, s, c);
+            for (let j = 1; j <= MAXSKIP + 1; j++) {
+              if (i + j < n) go(s, 1 + (i + j) * MIN_F, c + (j - 1) * SKIP);
+              else { go(s, AFTER, c + (n - 1 - i) * SKIP); break; }
+            }
+          }
+        }
+      }
+      for (let s = 0; s < NS; s++) if (nxt[s] < INF) nxt[s] += emit(V[t], s);
+      [cur, nxt] = [nxt, cur];
+    }
+    // Best end: finished, or stopped early (the notes after are missed).
+    let best = AFTER, bc = cur[AFTER];
+    for (let i = 0; i < n; i++) for (let k = 0; k < MIN_F; k++) {
+      if (!partial && k < MIN_F - 1) continue;
+      const s = 1 + i * MIN_F + k, c = cur[s] + (partial ? 0 : (n - 1 - i) * SKIP);
+      if (c < bc) { bc = c; best = s; }
+    }
+    if (bc >= INF) best = 0;
+    pos = best === AFTER ? n : best === 0 ? 0 : Math.floor((best - 1) / MIN_F);
+    for (let t = F - 1, s = best; t >= 0 && s >= 0; t--) {
+      if (s !== 0 && s !== AFTER) notes[Math.floor((s - 1) / MIN_F)].frames.unshift(t);
+      s = back[t * NS + s];
+    }
+  }
+  // Re-draw the border between each pair of neighbouring notes where the voice really changed
+  // pitch. Singers slide (meend) between notes, and a wrong note a semitone off is equally far
+  // from both neighbours, so the frame-by-frame match can hand a held wrong note to the previous
+  // note and leave this one only the slide through its pitch. A held pitch belongs to one note.
+  for (let pass = 0; pass < 2; pass++) for (let i = 0; i + 1 < n; i++) {
+    const A = notes[i], B = notes[i + 1];
+    if (!A.frames.length || !B.frames.length || targets[i].v === targets[i + 1].v) continue;
+    const F = A.frames.concat(B.frames), L = F.length;
+    if (L < 8) continue;
+    const ref = (targets[i].v + targets[i + 1].v) / 2, x = F.map(t => foldTo(V[t].v, ref));
+    const med = a => { const b = a.slice().sort((p, q) => p - q); return b[b.length >> 1]; };
+    const cost = a => { const m = med(a); return a.reduce((z, v) => z + Math.min(1, Math.abs(v - m)), 0); };
+    const cur = A.frames.length;
+    let bestK = cur, bestC = cost(x.slice(0, cur)) + cost(x.slice(cur));
+    for (let k = MIN_F; k <= L - MIN_F; k++) {
+      if (k === cur) continue;
+      const c = cost(x.slice(0, k)) + cost(x.slice(k));
+      if (c < bestC - 0.5) { bestC = c; bestK = k; }
+    }
+    if (bestK === cur) continue;
+    // Only move the border if each side then centres nearer its own note than the other's.
+    const mA = med(x.slice(0, bestK)), mB = med(x.slice(bestK));
+    const ta = foldTo(targets[i].v, ref), tb = foldTo(targets[i + 1].v, ref);
+    if (Math.abs(mA - ta) > Math.abs(mA - tb) + 0.25 || Math.abs(mB - tb) > Math.abs(mB - ta) + 0.25) continue;
+    A.frames = F.slice(0, bestK); B.frames = F.slice(bestK);
+  }
+  // Judge each note on the settled middle of its frames, not the slides into and out of it.
+  // A repeated note sung legato (Sa Sa with no break) has no clear split, so repeats of the
+  // same note are judged together on their combined frames.
+  notes.forEach((x, i) => {
+    const tg = targets[i].v, cs = [], other = {};
+    let a = i, b = i;
+    while (a > 0 && targets[a - 1].v === tg && notes[a - 1].frames.length) a--;
+    while (b < n - 1 && targets[b + 1].v === tg && notes[b + 1].frames.length) b++;
+    const whole = x.frames.length ? notes.slice(a, b + 1).flatMap(y => y.frames) : [];
+    // Leave out the drone heard in a pause (Sa or Pa that isn't this note), if enough is left.
+    const voiced = whole.filter(t => !isDrone(V[t], tg)), sung = voiced.filter(t => !V[t].a);
+    // ...and the slide in after a breath, if the note was held after it.
+    const all = sung.length >= MIN_F ? sung : voiced, L = all.length;
+    const mid = all.slice(Math.floor(L * 0.25), Math.max(Math.floor(L * 0.25) + 1, Math.ceil(L * 0.8)));
+    // Judge where the voice centres on the note (median), so a wobble or gamak around the
+    // note still counts as that note, and a scoop into it doesn't count against it.
+    let inTune = 0;
+    mid.forEach(t => { const d = (foldTo(V[t].v, tg) - tg) * 100; if (Math.abs(d) <= tol) inTune++; cs.push(d); });
+    x.judged = mid.length / (b - a + 1);
+    cs.sort((a, b) => a - b);
+    const c = cs.length ? cs[cs.length >> 1] : null;
+    // Notes flicked past in a fast taan only touch their pitch for an instant, so give them 10¢ more room.
+    const span = L > 1 ? V[all[L - 1]].t - V[all[0]].t : 0;
+    const nt = span < 220 ? Math.min(45, tol + 10) : tol;
+    x.cents = c; x.sang = null; x.inTune = inTune / (b - a + 1);
+    if (!L) x.status = 'missed'; // nothing sung, or only the drone heard in a pause
+    // A flick past in a fast run is measured less exactly, so it takes more to call it a wrong note.
+    else if (Math.abs(c) > (span < 220 ? 65 : 50)) { x.status = 'wrong'; x.sang = mod12(Math.round(tg + c / 100)); }
+    else x.status = Math.abs(c) <= nt ? 'ok' : 'off';
+    // A note a little off still earns most of its credit; the further off, the less.
+    x.credit = x.status === 'ok' ? 1 : x.status === 'off' ? Math.max(0.5, 1 - 0.5 * (Math.abs(c) - nt) / Math.max(1, 50 - nt)) : 0;
+  });
+  const count = k => notes.filter(x => x.status === k).length;
+  const used = notes.reduce((a, x) => a + x.judged, 0), inT = notes.reduce((a, x) => a + x.inTune, 0);
+  return { V, notes, pos, ok: count('ok'), off: count('off'), wrong: count('wrong'), missed: count('missed'),
+    score: n ? Math.round(100 * notes.reduce((a, x) => a + x.credit, 0) / n) : 0,
+    onPitch: used ? Math.round(100 * inT / used) : 0 };
+}
+// Live "where am I in the pattern" while singing, made for real singing: notes are scooped
+// into, wobble, slide into each other and come at any pace. Instead of waiting for a perfectly
+// steady note it smooths the pitch (median of ~120 ms) and watches for the note you should be
+// heading to next: being within half a semitone of it for ~70 ms moves you on. It only moves
+// forward. A repeated note (Sa Sa) counts once you leave the note or take a breath between them.
+// Jumping past a note needs proof: you sang something else in its place first, or you held the
+// note after it for a quarter of a second. Nothing counts until Sa (or Re) is held ~130 ms.
+function makeFollower(degs) {
+  const buf = [], n = degs.length;
+  let pos = 0, started = false, gap = 0, away = true, startCnt = 0, other = 0;
+  let c1 = 0, c2 = 0, c3 = 0;
+  const dist = (c, deg) => { const d = mod12(c - deg + 6) - 6; return Math.abs(d); };
+  const go = j => { pos += j; c1 = c2 = c3 = 0; other = 0; away = false; return true; };
+  return {
+    get pos() { return pos; }, get started() { return started; },
+    jumpTo(p) { if (p > pos) go(p - pos); buf.length = 0; },
+    push(v) {
+      if (v === null) { buf.length = 0; if (++gap >= 3) away = true; c1 = c2 = c3 = 0; return false; }
+      gap = 0; buf.push(v); if (buf.length > 7) buf.shift();
+      if (buf.length < 3) return false;
+      const srt = buf.slice().sort((a, b) => a - b), c = srt[buf.length >> 1];
+      if (!started) {
+        // Start only on a steady voice: random room sounds jump about, a sung note stays put.
+        const l5 = buf.slice(-5).sort((a, b) => a - b), steady = l5.length === 5 && l5[3] - l5[1] < 0.5;
+        const k = !steady ? -1 : dist(c, degs[0]) < 0.5 ? 0 : n > 1 && dist(c, degs[1]) < 0.5 ? 1 : -1;
+        startCnt = k >= 0 ? startCnt + 1 : 0;
+        if (startCnt >= 4) { started = true; pos = k; away = false; return true; }
+        return false;
+      }
+      const cur = degs[pos], here = dist(c, cur) < 0.5;
+      if (dist(c, cur) > 0.7) away = true;
+      const t1 = degs[pos + 1], t2 = degs[pos + 2], t3 = degs[pos + 3];
+      // Something that is neither this note nor the next one: a wrong note (or a slide through).
+      if (t1 !== undefined && dist(c, cur) > 0.7 && dist(c, t1) > 0.7 && (t2 === undefined || dist(c, t2) > 0.7)) other++;
+      else if (here) other = Math.max(0, other - 2); // back on this note: forget passing slides
+      const repeat = t1 === cur; // the next note is the same as this one
+      c1 = t1 !== undefined && dist(c, t1) < 0.5 && (!repeat || (away && !here) || (away && gap === 0 && here && buf.length >= 3)) ? c1 + 1 : 0;
+      // A note further ahead only counts when it isn't also the note being sung now or the next one
+      // (in Groups of 3, note +2 is often the same as this note).
+      const near1 = t1 !== undefined && dist(c, t1) < 0.5;
+      c2 = t2 !== undefined && dist(c, t2) < 0.5 && !here && !near1 ? c2 + 1 : 0;
+      c3 = t3 !== undefined && dist(c, t3) < 0.5 && !here && !near1 && !(t2 !== undefined && dist(c, t2) < 0.5) ? c3 + 1 : 0;
+      if (c1 >= 4 && !(repeat && !away)) return go(1);
+      if (c2 >= 4 && (other >= 4 || (repeat && !away))) return go(2);
+      if (c2 >= 15) return go(2);
+      if (c3 >= 4 && other >= 10) return go(3);
+      return false;
+    }
+  };
+}
+// Live position. The follower reacts frame by frame; twice a second the whole take so far is
+// also matched to the pattern (as for the final score). In a fast taan the follower can fall
+// behind; when the full match is clearly ahead two checks in a row, the position catches up.
+function makeLivePos(targets, tol) {
+  const follow = makeFollower(targets.map(n => mod12(n.r ?? n.v))), frames = [], reachedT = [];
+  let startT = null, lastCheck = 0, ahead = -1, lastVoiced = 0, quietChecked = true;
+  return {
+    get pos() { return follow.pos; }, get started() { return follow.started; }, get startT() { return startT; },
+    // On the last note, or on a held note that the pattern only repeats from here to the end (Sa Sa Sa).
+    get atEnd() { const p = follow.pos, r = x => x.r ?? x.v; return targets.slice(p + 1).every(x => r(x) === r(targets[p])); },
+    push(f) {
+      frames.push(f);
+      let moved = follow.push(f.a ? null : f.v);
+      if (startT === null && follow.started) startT = f.t;
+      if (follow.started && reachedT[follow.pos] === undefined) reachedT[follow.pos] = f.t;
+      if (f.v !== null) { lastVoiced = f.t; quietChecked = false; }
+      // When you pause (or finish), the match is checked once more and trusted straight away.
+      const pause = f.v === null && !quietChecked && f.t - lastVoiced > 700;
+      if (startT !== null && ((f.t - lastCheck >= 500 && f.v !== null) || pause)) {
+        lastCheck = f.t; if (pause) quietChecked = true;
+        // Only the stretch from a few notes back is matched, so long patterns stay quick.
+        let base = Math.max(0, follow.pos - 4);
+        while (base > 0 && reachedT[base] === undefined) base--;
+        const from = Math.max(base === 0 ? startT - 400 : reachedT[base] - 200, f.t - 30000);
+        const p = base + alignTake(targets.slice(base, base + 80), frames.filter(x => x.t >= from), tol, true).pos;
+        const target = Math.min(p, targets.length - 1);
+        if (target >= follow.pos + 2) {
+          if (pause || ahead >= follow.pos + 2) { follow.jumpTo(pause ? target : Math.min(target, ahead)); moved = true; ahead = -1; }
+          else ahead = target;
+        } else ahead = -1;
+      }
+      return moved;
+    }
+  };
+}
+/* practice-core:end */
+
+const PDEFAULTS = { pattern: 'groups3', names: S.names === 'solfege' ? 'solfege' : S.names === 'sharp' || S.names === 'flat' ? 'letters' : 'sargam',
+  src: 'voice', tol: 20, custom: [], history: [] };
+let P = (() => {
+  try { return Object.assign({}, PDEFAULTS, JSON.parse(localStorage.getItem('prism.practice') || '{}')); }
+  catch (e) { return Object.assign({}, PDEFAULTS); }
+})();
+if (!localStorage.getItem('prism.practice')) P.names = 'sargam';
+function savePractice() { try { localStorage.setItem('prism.practice', JSON.stringify(P)); } catch (e) {} }
+const prac = { state: 'setup', frames: [], t0: 0, demo: false, result: null, pat: null, targets: [], startT: null, heardT: 0,
+  pos: 0, alignT: 0, muteUntil: 0, disp: null };
+
+function patternById(id) {
+  const c = P.custom.find(x => x.id === id);
+  if (c) { const r = parsePattern(c.text, c.lang); return { id: c.id, name: c.name, items: r.items, abs: r.abs, custom: true }; }
+  return PRESETS.find(x => x.id === id) || PRESETS[1];
+}
+// Scale degree (0-11 above Sa) and octave of a pattern note.
+function degOf(pat, s) { const r = pat.abs ? s - S.key : s; return { deg: mod12(r), oct: Math.floor(r / 12) }; }
+function degName(deg) {
+  if (P.names === 'sargam') return NAMES.sargam[deg];
+  if (P.names === 'solfege') return NAMES.solfege[deg]; // movable Do: Do is Sa
+  return NAMES.sharp[mod12(deg + S.key)];
+}
+function noteChip(name, oct, cls, sub) {
+  const d = document.createElement('div');
+  d.className = 'nt' + (oct > 0 ? ' hi' : oct < 0 ? ' lo' : '') + (cls ? ' ' + cls : '');
+  const b = document.createElement('b'); b.textContent = name; d.appendChild(b);
+  if (sub !== undefined) { const sm = document.createElement('small'); sm.textContent = sub || ' '; d.appendChild(sm); }
+  return d;
+}
+function renderNotes(box, pat) {
+  box.innerHTML = '';
+  pat.items.forEach(s => { const { deg, oct } = degOf(pat, s); box.appendChild(noteChip(degName(deg), oct)); });
+}
+const pe = id => document.getElementById(id);
+const historyFor = pat => P.history.filter(h => h.id ? h.id === pat.id : h.name === pat.name);
+
+function showView(v) {
+  prac.state = v;
+  pe('prSetup').hidden = v !== 'setup'; pe('prRec').hidden = v !== 'rec'; pe('prDone').hidden = v !== 'done';
+  pe('practice').hidden = v === 'rec';
+  pe('practice').scrollTop = 0;
+}
+function shortNotes(pat) {
+  const names = pat.items.slice(0, 6).map(s => degName(degOf(pat, s).deg));
+  return names.join(' ') + (pat.items.length > 6 ? ' …' : '');
+}
+function renderCards() {
+  const box = pe('prCards');
+  box.innerHTML = '';
+  if (!PRESETS.some(p => p.id === P.pattern) && !P.custom.some(p => p.id === P.pattern)) P.pattern = 'groups3';
+  const all = PRESETS.map(p => p.id).concat(P.custom.map(c => c.id));
+  all.forEach(id => {
+    const pat = patternById(id), b = document.createElement('button');
+    b.type = 'button'; b.className = 'pr-card' + (pat.custom ? ' mine' : ''); b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', String(id === P.pattern)); b.dataset.id = id;
+    const t = document.createElement('b'); t.textContent = pat.name.replace(/\s*\(.*\)$/, '');
+    const s = document.createElement('span'); s.textContent = shortNotes(pat);
+    b.append(t, s);
+    const best = historyFor(pat).reduce((m, h) => Math.max(m, h.score), -1);
+    if (best >= 0) { const i = document.createElement('i'); i.textContent = `${best}%`; i.title = 'Your best'; b.appendChild(i); }
+    box.appendChild(b);
+  });
+}
+const LANG_HINT = {
+  sargam: 'Type notes with spaces: S R G M P D N, or Sa Re Ga. Lowercase r g d n are komal, M\' is tivra Ma. Add + for the upper octave (S+) or - for the lower one (N-).',
+  solfege: 'Type notes with spaces: Do Re Mi Fa Sol La Ti. Do is Sa. Add # or b for sharps and flats, + for the upper octave (Do+), - for the lower one (Ti-).',
+  letters: 'Type notes with spaces: C D E F G A B, with # or b for sharps and flats. Add + for the upper octave (C+), - for the lower one (B-).'
+};
+function setSeg(id, v) { pe(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === String(v)))); }
+function syncPractice() {
+  renderCards();
+  const pat = patternById(P.pattern);
+  pe('prPickedName').textContent = pat.name.replace(/\s*\(.*\)$/, '');
+  pe('prPickedMeta').textContent = `${pat.items.length} notes`;
+  renderNotes(pe('prPreview'), pat);
+  setSeg('prNames', P.names); setSeg('prSrc', P.src); setSeg('prTol', P.tol);
+  pe('prKey').value = String(S.key);
+  pe('prCDelete').hidden = !pat.custom;
+  pe('prCHint').textContent = LANG_HINT[pe('prCLang').value];
+  previewCustom();
+  const h = pe('prHistory');
+  h.innerHTML = '';
+  if (!P.history.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'Your scores will appear here.'; h.appendChild(li); }
+  P.history.slice(0, 8).forEach(x => {
+    const li = document.createElement('li'), d = new Date(x.t);
+    const when = d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ', ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    const a = document.createElement('span'); a.textContent = `${when} · ${x.name.replace(/\s*\(.*\)$/, '')}`;
+    const b = document.createElement('b'); b.textContent = `${x.score}%`;
+    li.append(a, b); h.appendChild(li);
+  });
+}
+function previewCustom() {
+  const r = parsePattern(pe('prCText').value, pe('prCLang').value), box = pe('prCPreview');
+  box.innerHTML = '';
+  r.items.forEach(s => { const d = degOf(r, s); box.appendChild(noteChip(degName(d.deg), d.oct)); });
+  if (r.bad.length) { const p = document.createElement('p'); p.className = 'hint error'; p.textContent = `Not understood: ${r.bad.join(' ')}`; box.appendChild(p); }
+  return r;
+}
+// Reference Sa through the speaker only (not into the analysers).
+function hearSa() {
+  ensureCtx();
+  const f = targetHz(48 + S.key), t0 = ac.currentTime;
+  const o = ac.createOscillator(), o2 = ac.createOscillator(), g = ac.createGain(), lp = ac.createBiquadFilter();
+  o.type = 'triangle'; o2.type = 'sawtooth'; o.frequency.value = f; o2.frequency.value = f * 2; lp.type = 'lowpass'; lp.frequency.value = 1800;
+  const g2 = ac.createGain(); g2.gain.value = 0.15;
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.3, t0 + 0.05); g.gain.setValueAtTime(0.3, t0 + 1.4); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2);
+  o.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(ac.destination);
+  o.start(t0); o2.start(t0); o.stop(t0 + 2.05); o2.stop(t0 + 2.05);
+  prac.muteUntil = performance.now() + 2400; // the microphone hears the speaker; don't record it
+}
+
+// Practice puts Sa in the 3rd octave (C3 = 130.8 Hz when Sa is C), where most voices sing it.
+const SA_MIDI = () => 48 + S.key;
+const relOf = freq => 69 + 12 * Math.log2(freq / S.a4) - SA_MIDI(); // semitones above Sa (C3)
+function practiceTargets(pat) {
+  return pat.items.map(s => {
+    const r = pat.abs ? s - S.key : s;
+    return { r, deg: mod12(r), oct: Math.floor(r / 12), v: r + offsetFor(mod12(r + S.key)) / 100 };
+  });
+}
+const STATUS_COL = { ok: '#4fd69c', off: '#f0a95b', wrong: '#ef6f7f', missed: '#7d859c' };
+// The sung line keeps Trace's pitch colours; the rest of Practice uses one warm accent.
+const PR_ACCENT = '#ffd36e';
+function fitCanvas(c) {
+  const r = c.getBoundingClientRect(), w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { x, w: r.width, h: r.height };
+}
+function rangeOf(tg) {
+  const lo = Math.min(...tg.map(n => n.r)), hi = Math.max(...tg.map(n => n.r));
+  const mid = (lo + hi) / 2, span = Math.max(hi - lo + 2.5, 5);
+  return [mid - span / 2, mid + span / 2];
+}
+// Pitch grid for semitones lo..hi; the pattern's notes are labelled. Returns the y mapping.
+function pitchGrid(x, L, T, Wd, Ht, lo, hi, used, labelX, hl) {
+  const Y = v => T + (hi - v) / (hi - lo) * Ht;
+  for (let k = Math.ceil(lo); k <= Math.floor(hi); k++) {
+    const on = used.has(k), lane = hl && hl.has(k);
+    if (lane) { x.fillStyle = hl.get(k); x.fillRect(L, Y(k + 0.5), Wd, Y(k - 0.5) - Y(k + 0.5)); }
+    x.strokeStyle = on ? 'rgba(190,200,235,0.18)' : 'rgba(190,200,235,0.05)'; x.lineWidth = 1;
+    segment(x, L, Y(k), L + Wd, Y(k));
+    if (labelX !== undefined && on) {
+      text(x, degName(mod12(k)), labelX, Y(k), 13, 700, lane ? COL.fg : COL.muted);
+      const o = Math.floor(k / 12);
+      if (o) { x.fillStyle = COL.muted; x.beginPath(); x.arc(labelX + 8, Y(k) + (o > 0 ? -10 : 10), 1.8, 0, Math.PI * 2); x.fill(); }
+    }
+  }
+  return Y;
+}
+// Live view: your line on the pattern's notes. Each point is shown in whichever octave keeps it
+// inside the view and closest to the point before, so the line never leaves the screen.
+function dispOf(v, lo, hi, prev) {
+  if (v >= lo - 0.5 && v <= hi + 0.5) return v; // sung in the pattern's own octave: show it as it is
+  let best = null;
+  for (let k = -4; k <= 4; k++) {
+    const d = v + 12 * k;
+    if (d < lo - 0.5 || d > hi + 0.5) continue;
+    if (best === null || Math.abs(d - (prev ?? (lo + hi) / 2)) < Math.abs(best - (prev ?? (lo + hi) / 2))) best = d;
+  }
+  return best === null ? v + 12 * Math.round(((lo + hi) / 2 - v) / 12) : best;
+}
+function drawLiveGraph(now) {
+  const { x, w, h } = fitCanvas(pe('prGraph')), tn = now - prac.t0, span = 7000, L = 44, Wd = w - L - 8;
+  x.clearRect(0, 0, w, h);
+  const [lo, hi] = rangeOf(prac.targets);
+  // The note you're on and the next one get a lane highlight.
+  const hl = new Map(), cur = prac.targets[Math.min(prac.pos, prac.targets.length - 1)], nx = prac.targets[prac.pos + 1];
+  if (prac.startT !== null && nx) hl.set(nx.r, 'rgba(190,200,235,0.04)');
+  if (prac.startT !== null && cur) hl.set(cur.r, 'rgba(255,211,110,0.08)');
+  const Y = pitchGrid(x, L, 18, Wd, h - 36, lo, hi, new Set(prac.targets.map(n => n.r)), 10, hl);
+  const X = t => L + Wd - 14 - (tn - t) / span * (Wd - 14);
+  x.save(); x.beginPath(); x.rect(L, 0, Wd, h); x.clip();
+  x.lineCap = 'round'; x.lineJoin = 'round'; x.lineWidth = 3;
+  let prev = null;
+  for (let i = Math.max(0, prac.frames.length - 600); i < prac.frames.length; i++) {
+    const f = prac.frames[i];
+    if (f.t < tn - span - 200 || f.d === null || prac.startT === null || f.t < prac.startT - 300) { prev = null; continue; } // nothing before your first note
+    // The slide in after a breath is drawn faint: it's how you reached the note, not a note.
+    if (prev && f.t - prev.t < 120 && Math.abs(f.d - prev.d) < 3) { x.strokeStyle = traceColor(f.d, f.a ? 0.25 : 1); x.lineWidth = f.a ? 2 : 3; segment(x, X(prev.t), Y(prev.d), X(f.t), Y(f.d)); }
+    prev = f;
+  }
+  x.lineWidth = 3;
+  if (prev && tn - prev.t < 150) {
+    x.fillStyle = traceColor(prev.d, 1); x.beginPath(); x.arc(X(prev.t), Y(prev.d), 5.5, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = traceColor(prev.d, 0.3); x.lineWidth = 5; x.beginPath(); x.arc(X(prev.t), Y(prev.d), 10, 0, Math.PI * 2); x.stroke();
+  }
+  x.restore();
+}
+function updateStrip() {
+  const box = pe('prRecNotes'), kids = box.children;
+  for (let i = 0; i < kids.length; i++) kids[i].className = kids[i].className.replace(/ (cur|past)\b/g, '') + (i < prac.pos ? ' past' : i === prac.pos && prac.startT !== null ? ' cur' : '');
+  const el = kids[Math.min(prac.pos, kids.length - 1)];
+  if (el) {
+    const sw = pe('prStrip').clientWidth, target = el.offsetLeft + el.offsetWidth / 2 - sw / 2;
+    box.style.transform = `translateX(${-clamp(target, 0, Math.max(0, box.scrollWidth - sw))}px)`;
+  }
+}
+// Result: 8 pattern notes per row. Across each row is the singing those notes got (silences
+// left out); the pattern's bars are stretched to where each note was sung.
+function drawSheet() {
+  const r = prac.result, tg = prac.targets, V = r.V, per = 8, rows = Math.ceil(tg.length / per), rowH = 150;
+  const c = pe('prSheet'); c.style.height = rows * rowH + 'px';
+  const { x, w } = fitCanvas(c);
+  x.clearRect(0, 0, w, rows * rowH);
+  for (let row = 0; row < rows; row++) {
+    const top = row * rowH, i0 = row * per, i1 = Math.min(tg.length, i0 + per);
+    x.fillStyle = '#10131b'; roundRect(x, 0, top + 4, w, rowH - 8, 14); x.fill();
+    text(x, `${i0 + 1}–${i1}`, w - 10, top + 16, 10, 700, 'rgba(140,148,173,0.7)', 'right', MONO);
+    const slots = [];
+    let pos = 0;
+    for (let i = i0; i < i1; i++) {
+      const len = r.notes[i].frames.length;
+      slots.push({ a: pos, b: pos + (len || 6) }); pos += len || 6;
+    }
+    const L = 10, Wd = w - 20, X = p => L + p / Math.max(pos, 1) * Wd;
+    const rowTg = tg.slice(i0, i1), [lo, hi] = rangeOf(rowTg);
+    const Y = pitchGrid(x, L, top + 38, Wd, rowH - 70, lo, hi, new Set(rowTg.map(n => n.r)));
+    const bh = Math.max(8, 2 * P.tol / 100 * (rowH - 70) / (hi - lo));
+    for (let i = i0; i < i1; i++) {
+      const s = slots[i - i0], nr = r.notes[i], col = STATUS_COL[nr.status], xa = X(s.a) + 1.5, xb = X(s.b) - 1.5, y = Y(tg[i].v);
+      if (nr.status === 'missed') { x.setLineDash([3, 3]); x.strokeStyle = col; x.lineWidth = 1.5; roundRect(x, xa, y - bh / 2, Math.max(4, xb - xa), bh, 3); x.stroke(); x.setLineDash([]); }
+      else { x.fillStyle = col + '30'; x.strokeStyle = col + 'aa'; x.lineWidth = 1; roundRect(x, xa, y - bh / 2, Math.max(2, xb - xa), bh, Math.min(5, bh / 2)); x.fill(); x.stroke(); }
+      text(x, degName(tg[i].deg), (xa + xb) / 2, y - bh / 2 - 10, 12, 800, col, 'center');
+      if (nr.status === 'wrong') text(x, degName(nr.sang), (xa + xb) / 2, y + bh / 2 + 10, 10, 700, col, 'center');
+      x.lineCap = 'round'; x.lineJoin = 'round'; x.lineWidth = 2.4;
+      let prev = null;
+      nr.frames.forEach((t, k) => {
+        const v = foldTo(V[t].v, tg[i].v), px = X(s.a + k + 0.5);
+        if (Math.abs(v - tg[i].v) > 3) { prev = null; return; } // wrong notes far away stay off the row
+        if (prev && Math.abs(v - prev.v) < 2.5) { x.strokeStyle = traceColor(v, V[t].a ? 0.25 : 1); segment(x, prev.x, Y(prev.v), px, Y(v)); }
+        prev = { x: px, v };
+      });
+    }
+  }
+}
+
+async function startPractice(demo) {
+  pe('prError').hidden = true;
+  const pat = patternById(P.pattern);
+  if (!pat.items.length) { pe('prError').textContent = 'This pattern has no notes.'; pe('prError').hidden = false; return; }
+  if (!demo && mode !== 'mic') {
+    try { await startMic(); }
+    catch (e) { stop(); pe('prError').textContent = micErrorText(e); pe('prError').hidden = false; return; }
+  }
+  Object.assign(prac, { pat, demo: !!demo, frames: [], result: null, targets: practiceTargets(pat), t0: performance.now(),
+    startT: null, heardT: 0, pos: 0, disp: null });
+  prac.follow = makeLivePos(prac.targets, P.tol); prac.seg = []; prac.quiet = 3;
+  pe('prRecName').textContent = pat.name.replace(/\s*\(.*\)$/, '');
+  pe('prTimer').textContent = 'Waiting for you to start';
+  const box = pe('prRecNotes'); box.innerHTML = ''; box.style.transform = '';
+  prac.targets.forEach(n => box.appendChild(noteChip(degName(n.deg), n.oct)));
+  pe('prReady').hidden = false;
+  pe('prReadyText').innerHTML = demo ? 'Prism will play the pattern as a fast taan<br>and score itself.'
+    : `Start ${P.src === 'keys' ? 'playing' : 'singing'} whenever you're ready.<br>Take your time. There is no tempo.`;
+  pe('prRecHearSa').hidden = !!demo;
+  pe('prNow').textContent = '—'; pe('prNowSub').textContent = '';
+  showView('rec');
+  updateStrip();
+  if (demo) playPatternTone(prac.targets, ensureCtx().currentTime + 0.8);
+}
+// Called every frame while recording.
+function practiceFrame(now) {
+  const keys = P.src === 'keys' && !prac.demo;
+  let v = null;
+  if (now > prac.muteUntil) {
+    if (keys) { if (live) v = relOf(live.freq); }
+    // Room noise reads as a weak, uncertain pitch; only clear voice counts.
+    else if (voice && now - voiceAt < 100 && voice.conf >= 0.5) v = relOf(voice.freq);
+  }
+  const t = now - prac.t0;
+  // The slide in after a breath: re-checked as it goes, for the first half second.
+  const fr = { t, v, d: null, a: false };
+  if (v === null) prac.quiet++;
+  else {
+    if (prac.quiet >= 3) prac.seg = [];
+    prac.quiet = 0; prac.seg.push(fr);
+    if (t - prac.seg[0].t < 500) { const k = approachLen(prac.seg); prac.seg.forEach((f, i) => { f.a = i < k; }); }
+  }
+  const sv = prac.seg.slice(-5).map(f => f.v);
+  // Name a note only once the voice holds it: not in the first moment after a breath, nor mid-slide.
+  const a = fr.a || (v !== null && (t - prac.seg[0].t < 200 || sv.length < 5 || Math.max(...sv) - Math.min(...sv) > 0.25));
+  let d = null;
+  if (v !== null) {
+    const [lo, hi] = rangeOf(prac.targets);
+    d = dispOf(v, lo, hi, prac.disp);
+    prac.disp = d; prac.heardT = t;
+    const n = Math.round(d);
+    const cc = (d - n - offsetFor(mod12(n + S.key)) / 100) * 100;
+    if (!a) {
+      pe('prNow').textContent = degName(mod12(n)); pe('prNow').style.color = '';
+      pe('prNowSub').textContent = centsLabel(cc); pe('prNowSub').style.color = Math.abs(cc) <= P.tol ? STATUS_COL.ok : STATUS_COL.off;
+    }
+  } else if (t - prac.heardT > 400) { prac.disp = null; pe('prNow').textContent = '—'; pe('prNow').style.color = ''; pe('prNowSub').textContent = ''; }
+  fr.d = d; prac.frames.push(fr);
+  const moved = prac.follow.push(fr); // the slide in after a breath doesn't move you on
+  prac.pos = prac.follow.pos;
+  if (prac.startT === null && prac.follow.started) { prac.startT = t; pe('prReady').hidden = true; }
+  if (moved) updateStrip();
+  if (prac.startT !== null) {
+    const secs = Math.floor((t - prac.startT) / 1000);
+    pe('prTimer').textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} · note ${Math.min(prac.pos + 1, prac.targets.length)} of ${prac.targets.length}`;
+  }
+  drawLiveGraph(now);
+  // Prism only stops by itself on a long silence after the last note, or after a very long one.
+  const quiet = t - prac.heardT, atEnd = prac.follow.atEnd;
+  if (prac.startT !== null && ((atEnd && quiet > 3000) || quiet > 15000)) finishPractice();
+  if (prac.demo && prac.startT !== null && quiet > 1500) finishPractice();
+  if (t > 900000) finishPractice();
+}
+function finishPractice() {
+  if (prac.state !== 'rec') return;
+  if (prac.demo) stop();
+  if (prac.startT === null) { showView('setup'); syncPractice(); return; }
+  // Sounds from before the first pattern note was held (room noise, a cough) are left out.
+  const r = alignTake(prac.targets, prac.frames.filter(f => f.t >= prac.startT - 400), P.tol);
+  prac.result = r;
+  const pat = prac.pat, heard = r.notes.length - r.missed, prevH = historyFor(pat);
+  pe('prResName').textContent = pat.name.replace(/\s*\(.*\)$/, '');
+  pe('prScore').textContent = heard ? `${r.score}%` : '—';
+  const colr = !heard ? COL.muted : r.score >= 90 ? STATUS_COL.ok : r.score >= 70 ? PR_ACCENT : STATUS_COL.off;
+  pe('prRing').style.setProperty('--p', heard ? r.score : 0); pe('prRing').style.setProperty('--c', colr);
+  pe('prScore').style.color = colr;
+  const secs = Math.round((prac.heardT - prac.startT) / 1000);
+  pe('prScoreSub').textContent = heard
+    ? `${r.ok} of ${r.notes.length} notes on pitch in ${secs} s. Your line matched the pattern ${r.onPitch}% of the time (±${P.tol}¢).`
+    : 'No notes were heard. Check the microphone and try again.';
+  const best = prevH.reduce((m, h) => Math.max(m, h.score), -1);
+  pe('prCompare').textContent = !heard || prac.demo || !prevH.length ? ''
+    : r.score > best ? `New best! Previous best ${best}%.` : `Your best: ${best}% · last time: ${prevH[0].score}%`;
+  const tiles = pe('prTiles'); tiles.innerHTML = '';
+  [['ok', r.ok, 'On pitch'], ['off', r.off, 'Flat / sharp'], ['wrong', r.wrong, 'Wrong note'], ['missed', r.missed, 'Missed']].forEach(([k, nmb, lab]) => {
+    const d = document.createElement('div'); d.className = 'pr-tile';
+    const b = document.createElement('b'); b.textContent = nmb; b.style.color = nmb ? STATUS_COL[k] : COL.muted;
+    const s = document.createElement('span'); s.textContent = lab; d.append(b, s); tiles.appendChild(d);
+  });
+  const ul = pe('prIssues'); ul.innerHTML = '';
+  const add = t => { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); };
+  const nm = i => { const n = prac.targets[i]; return `${degName(n.deg)}${n.oct > 0 ? ' (upper)' : n.oct < 0 ? ' (lower)' : ''}`; };
+  const list = k => r.notes.map((x, i) => x.status === k ? i : -1).filter(i => i >= 0);
+  if (heard) {
+    const missed = list('missed');
+    if (missed.length) add('Missed: ' + missed.map(i => `${nm(i)} (note ${i + 1})`).join(', '));
+    list('wrong').forEach(i => add(`Note ${i + 1} should be ${nm(i)}; you ${P.src === 'keys' && !prac.demo ? 'played' : 'sang'} ${degName(r.notes[i].sang)}`));
+    list('off').forEach(i => { const c = r.notes[i].cents || 0; add(`${nm(i)} (note ${i + 1}) was ${Math.abs(Math.round(c))}¢ ${c < 0 ? 'flat' : 'sharp'}`); });
+    if (!ul.children.length) { const li = document.createElement('li'); li.className = 'none'; li.textContent = 'Every note there and on pitch.'; ul.appendChild(li); }
+    if (!prac.demo) {
+      P.history.unshift({ t: Date.now(), id: pat.id, name: pat.name, score: r.score, n: r.notes.length, ok: r.ok, off: r.off, wrong: r.wrong, missed: r.missed });
+      P.history = P.history.slice(0, 60); savePractice();
+    }
+  }
+  showView('done');
+  const chips = pe('prDoneNotes'); chips.innerHTML = '';
+  if (heard) {
+    prac.targets.forEach((n, i) => {
+      const x = r.notes[i], sub = x.status === 'missed' ? 'missed' : x.status === 'wrong' ? degName(x.sang) : centsLabel(x.cents || 0);
+      chips.appendChild(noteChip(degName(n.deg), n.oct, x.status, sub));
+    });
+    drawSheet();
+  }
+  pe('prSheet').hidden = chips.hidden = !heard;
+}
+// Demo: play the pattern fast (about 6 notes a second, like a taan) into the analyser and speaker.
+function playPatternTone(targets, start) {
+  ensureCtx(); stopSources();
+  const step = 0.17, sa = SA_MIDI();
+  const o = ac.createOscillator(); o.type = 'sawtooth';
+  const env = ac.createGain(); env.gain.value = 0;
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2800;
+  const out = ac.createGain(); out.gain.value = 0.06;
+  o.connect(env); env.connect(lp); lp.connect(inputNode); lp.connect(out); out.connect(ac.destination);
+  env.gain.setValueAtTime(0, start); env.gain.linearRampToValueAtTime(0.25, start + 0.03);
+  targets.forEach((n, i) => o.frequency.setTargetAtTime(S.a4 * Math.pow(2, (sa + n.v - 69) / 12), start + i * step, 0.012));
+  const end = start + targets.length * step;
+  env.gain.setValueAtTime(0.25, end); env.gain.linearRampToValueAtTime(0, end + 0.05);
+  o.start(); o.stop(end + 0.2);
+  testOsc.push(o); testNodes.push(env, lp, out); testKind = 'pattern';
+  setMode('test');
+}
+
+fillSelect(pe('prKey'), NAMES.sharp.map((n, i) => [String(i), n]));
+pe('prCards').addEventListener('click', e => { const b = e.target.closest('.pr-card'); if (!b) return; P.pattern = b.dataset.id; savePractice(); syncPractice(); });
+pe('prNames').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.names = b.dataset.v; savePractice(); syncPractice(); });
+pe('prSrc').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.src = b.dataset.v; savePractice(); syncPractice(); });
+pe('prTol').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.tol = parseInt(b.dataset.v, 10); savePractice(); syncPractice(); });
+pe('prKey').addEventListener('change', e => { S.key = parseInt(e.target.value, 10) || 0; refreshTemp(); saveSettings(); syncForm(); syncPractice(); });
+pe('prHearSa').addEventListener('click', hearSa);
+pe('prRecHearSa').addEventListener('click', hearSa);
+pe('prStart').addEventListener('click', () => startPractice(false));
+pe('prDemo').addEventListener('click', () => startPractice(true));
+pe('prStop').addEventListener('click', finishPractice);
+// Save the raw take (pitch every frame, in semitones above Sa) so a wrong result can be checked.
+pe('prSaveTake').addEventListener('click', () => {
+  const data = { app: 'Prism', saved: new Date().toISOString(), pattern: prac.pat && prac.pat.name, items: prac.pat && prac.pat.items,
+    key: S.key, a4: S.a4, tol: P.tol, src: P.src, startT: prac.startT,
+    frames: prac.frames.map(f => [Math.round(f.t), f.v === null ? null : Math.round(f.v * 1000) / 1000]),
+    result: prac.result && prac.result.notes.map(n => [n.status, n.frames.length, n.cents === null ? null : Math.round(n.cents)]) };
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  a.download = `prism-take-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+});
+pe('prRestart').addEventListener('click', () => { if (prac.demo) stop(); startPractice(prac.demo); });
+pe('prCancel').addEventListener('click', () => { if (prac.demo) stop(); showView('setup'); syncPractice(); });
+pe('prAgain').addEventListener('click', () => startPractice(prac.demo));
+pe('prBack').addEventListener('click', () => { showView('setup'); syncPractice(); });
+pe('prCLang').addEventListener('change', () => { pe('prCHint').textContent = LANG_HINT[pe('prCLang').value]; previewCustom(); });
+pe('prCText').addEventListener('input', previewCustom);
+pe('prCSave').addEventListener('click', () => {
+  const r = previewCustom();
+  if (!r.items.length || r.bad.length) { pe('prCText').focus(); return; }
+  const name = pe('prCName').value.trim() || `My pattern ${P.custom.length + 1}`;
+  const item = { id: 'c' + Date.now().toString(36), name, lang: pe('prCLang').value, text: pe('prCText').value.trim() };
+  P.custom.push(item); P.pattern = item.id; savePractice();
+  pe('prCName').value = ''; pe('prCText').value = ''; pe('prCustomBox').open = false;
+  syncPractice();
+});
+pe('prCDelete').addEventListener('click', () => {
+  P.custom = P.custom.filter(x => x.id !== P.pattern); P.pattern = 'groups3'; savePractice(); syncPractice();
+});
+pe('prCLang').value = P.names;
+syncPractice();
+
+/* ---------- Boot ---------- */
+window.prism = {
+  startTest, stop, locate, settings: () => S, held: null, practice: () => prac,
+  chord: () => { const sc = chordScores(); let b = sc[0]; for (const s of sc) if (s.cos > b.cos) b = s; return `${NAMES.sharp[b.r]}${CHORDS[b.c].sym} ${Math.round(b.cos * 100)}%`; }
+};
+new ResizeObserver(resize).observe(panels[0]);
+resize();
+try { const sv = localStorage.getItem('prism.tab') || 'Trace', t = TABS.indexOf(sv) >= 0 ? TABS.indexOf(sv) : [0, 1, 0, 2, 3][parseInt(sv, 10)] || 0; if (t > 0) { current = clamp(t, 0, TABS.length - 1); setTab(current, false); requestAnimationFrame(() => { track.scrollLeft = current * track.clientWidth; }); } } catch (e) {}
+syncForm();
+setMode('idle');
+try { setSection(localStorage.getItem('prism.section') || 'tune'); } catch (e) { setSection('tune'); }
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
