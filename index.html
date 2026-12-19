@@ -300,6 +300,7 @@ nav.sections {
 
   <nav class="tabs" role="tablist" aria-label="Tuner views">
     <button class="tab" role="tab" aria-selected="true">Trace</button>
+    <button class="tab" role="tab" aria-selected="false">Spectrum</button>
     <button class="tab" role="tab" aria-selected="false">Chords</button>
     <button class="tab" role="tab" aria-selected="false">Strings</button>
     <button class="tab" role="tab" aria-selected="false">Needle</button>
@@ -307,6 +308,7 @@ nav.sections {
   <div class="stage">
     <div class="track" id="track">
       <section class="panel" aria-label="Pitch trace"><canvas></canvas><canvas class="glow" id="traceGlow" aria-hidden="true"></canvas></section>
+      <section class="panel" aria-label="Pitch spectrum"><canvas></canvas></section>
       <section class="panel" aria-label="Chord finder"><canvas></canvas></section>
       <section class="panel" aria-label="String tuner"><canvas id="stringsCanvas"></canvas></section>
       <section class="panel" aria-label="Needle tuner"><canvas></canvas></section>
@@ -540,7 +542,7 @@ const TESTS = {
 };
 // Test melody for the "vocal" tone: MIDI notes, one every 0.9 s (A3 C4 D4 E4 G4 E4 D4 C4).
 const MELODY = [57, 60, 62, 64, 67, 64, 62, 60];
-const TABS = ['Trace', 'Chords', 'Strings', 'Needle'];
+const TABS = ['Trace', 'Spectrum', 'Chords', 'Strings', 'Needle'];
 
 /* ---------- Settings ---------- */
 const DEFAULTS = { a4: 440, instrument: 'guitar', customNotes: 'E2 A2 D3 G3 B3 E4', temperament: 'equal', key: 0,
@@ -753,14 +755,19 @@ const VOICE_RANGES = { auto: [80, 1100], low: [80, 600], high: [160, 1100] };
 const SAL_RES = 10; // salience bins per semitone (10 cents each)
 const sal = new Float32Array(12 * SAL_RES * 5), pkF = new Float32Array(90), pkA = new Float32Array(90);
 let voice = null, voiceAt = 0, voiceSal = 0;
+// For the Spectrum view: how many salience bins were filled this frame (0 = none), the
+// frequency of bin 0, and the filtered input level.
+let salN = 0, salLo = 80, voiceDb = -140;
 const voiceRaw = [];
 function loseVoice(now) { if (now - voiceAt > 140) { voice = null; voiceRaw.length = 0; } }
 function trackVoice(now) {
   const [lo, hi] = VOICE_RANGES[S.voice] || VOICE_RANGES.auto;
+  salN = 0; salLo = lo;
   voiceAnalyser.getFloatTimeDomainData(voiceBuf);
   let e = 0;
   for (let i = 0; i < voiceBuf.length; i++) e += voiceBuf[i] * voiceBuf[i];
   const db = 10 * Math.log10(e / voiceBuf.length + 1e-12);
+  voiceDb = db;
   if (db <= S.gate) return loseVoice(now);
   voiceAnalyser.getFloatFrequencyData(voiceSpec);
   const binHz = ac.sampleRate / VOICE_FFT;
@@ -792,6 +799,7 @@ function trackVoice(now) {
       }
     }
   }
+  salN = nb;
   const prevPos = voice ? 12 * SAL_RES * Math.log2(S.a4 * Math.pow(2, (voice.mf - 69) / 12) / lo) : null;
   let best = -1, bestS = 0;
   for (let i = 0; i < nb; i++) {
@@ -915,6 +923,7 @@ function resize() {
   glowCanvas.width = Math.round(W * dpr); glowCanvas.height = Math.round(H * dpr);
   glowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   buildFall();
+  buildSpec();
   track.scrollLeft = current * track.clientWidth;
 }
 function buildFall() {
@@ -988,6 +997,74 @@ function pushFall() {
   fctx.putImageData(fallRow, 0, fh - 1);
 }
 
+/* ---------- Spectrum layer: the whole pitch-energy picture ---------- */
+// Instead of choosing one pitch, this view paints how strongly every pitch was heard in
+// each frame (the voice tracker's harmonic-sum salience), folded into one octave and
+// scrolled by time like Trace. Weak or uncertain sound is faint by itself, slides and
+// vibrato keep all their detail, and the colour shades smoothly with pitch.
+const SP_BINS = 12 * SAL_RES;
+const spFold = new Float32Array(SP_BINS);
+const spLayer = document.createElement('canvas'), spctx = spLayer.getContext('2d');
+let spRows = null, spCol = null, spScroll = 0, spRef = 60;
+function buildSpec() {
+  const lw = Math.max(1, Math.round(W - GUT - 8)), lh = Math.max(1, Math.round(H));
+  spLayer.width = lw; spLayer.height = lh;
+  spctx.fillStyle = COL.bg; spctx.fillRect(0, 0, lw, lh);
+  const top = 16, ph = Math.max(1, H - 32);
+  spRows = { pos: new Float32Array(lh), rgb: new Uint8Array(lh * 3) };
+  for (let y = 0; y < lh; y++) {
+    const v = (top + ph - (y + 0.5)) / ph * 12 - 0.5; // inverse of traceY: same axis as Trace
+    spRows.pos[y] = mod12(v) * SAL_RES;
+    // Colour shades continuously with pitch (one turn of the colour wheel per octave).
+    const [r, g, b] = hslToRgb((mod12(v) * 30 + 8) / 360, 0.85, 0.62);
+    spRows.rgb[y * 3] = r; spRows.rgb[y * 3 + 1] = g; spRows.rgb[y * 3 + 2] = b;
+  }
+  spCol = spctx.createImageData(1, lh);
+}
+function pushSpec(dt) {
+  if (!spRows) return;
+  const lw = spLayer.width, lh = spLayer.height;
+  spScroll += lw / TRACE_SECONDS * dt;
+  const step = Math.floor(spScroll);
+  spScroll -= step;
+  if (step <= 0) return;
+  spctx.globalCompositeOperation = 'copy';
+  spctx.drawImage(spLayer, -step, 0);
+  spctx.globalCompositeOperation = 'source-over';
+  // Fold every octave of this frame's salience onto one octave (strongest wins).
+  spFold.fill(0);
+  let peak = 0;
+  if (salN > 0) {
+    const base = 69 + 12 * Math.log2(salLo / S.a4); // MIDI number of salience bin 0
+    for (let i = 0; i < salN; i++) {
+      const s = sal[i];
+      if (s <= 0) continue;
+      const j = Math.round(mod12(base + i / SAL_RES) * SAL_RES) % SP_BINS;
+      if (s > spFold[j]) spFold[j] = s;
+    }
+    for (let j = 0; j < SP_BINS; j++) if (spFold[j] > peak) peak = spFold[j];
+  }
+  // Brightness is relative to a slowly falling reference, and scaled by how far the sound
+  // is above the noise gate, so quiet sound stays dim instead of being boosted.
+  spRef = Math.max(60, peak, spRef * Math.pow(0.5, dt / 1.5));
+  const gain = salN > 0 ? clamp((voiceDb - S.gate) / 20, 0, 1) : 0;
+  const d = spCol.data, pos = spRows.pos, rgb = spRows.rgb;
+  for (let y = 0; y < lh; y++) {
+    let t = 0;
+    if (gain > 0) {
+      const p = pos[y], i0 = Math.floor(p), f = p - i0;
+      const s = spFold[i0 % SP_BINS] * (1 - f) + spFold[(i0 + 1) % SP_BINS] * f;
+      t = s / spRef * gain;
+      t = t <= 0.03 ? 0 : t >= 1 ? 1 : t * t;
+    }
+    d[y * 4] = 7 + (rgb[y * 3] - 7) * t;
+    d[y * 4 + 1] = 8 + (rgb[y * 3 + 1] - 8) * t;
+    d[y * 4 + 2] = 12 + (rgb[y * 3 + 2] - 12) * t;
+    d[y * 4 + 3] = 255;
+  }
+  for (let k = 0; k < step; k++) spctx.putImageData(spCol, lw - step + k, 0);
+}
+
 /* ---------- Drawing helpers ---------- */
 function clear(x) { x.fillStyle = COL.bg; x.fillRect(0, 0, W, H); }
 function text(x, str, px, py, size, weight, color, align, font) {
@@ -1031,6 +1108,30 @@ function drawTrace(x) {
     x.fillStyle = 'rgba(16,19,27,0.86)'; roundRect(x, W - w - 12, 10, w, 30, 15); x.fill();
     text(x, label, W - 12 - w / 2, 25, 15, 800, tuneColor(cur.cents), 'center');
   } else if (mode === 'idle') hint(x, 'Your singing draws here as a line');
+}
+
+/* ---------- 1b. Spectrum ---------- */
+function drawSpectrum(x) {
+  clear(x);
+  const cur = voice && frameNow - voiceAt < 700 ? voice : null;
+  x.drawImage(spLayer, GUT, 0, spLayer.width, spLayer.height);
+  const lw = spLayer.width;
+  const fade = x.createLinearGradient(GUT, 0, GUT + lw * 0.3, 0);
+  fade.addColorStop(0, 'rgba(7,8,12,0.7)'); fade.addColorStop(1, 'rgba(7,8,12,0)');
+  x.fillStyle = fade; x.fillRect(GUT, 0, lw * 0.3, H);
+  for (let pc = 0; pc < 12; pc++) {
+    const y = traceY(pc), on = cur && cur.pc === pc;
+    x.strokeStyle = 'rgba(190,200,235,0.07)'; x.lineWidth = 1;
+    segment(x, GUT, y, W - 8, y);
+    text(x, noteName(pc), 12, y, 15, on ? 800 : 600, on ? traceColor(pc, 1) : COL.muted);
+  }
+  if (cur) {
+    const label = `${noteName(cur.pc)}${S.names === 'sargam' ? '' : cur.oct}  ${centsLabel(cur.cents)}`;
+    x.font = `800 15px ${FONT}`;
+    const w = x.measureText(label).width + 22;
+    x.fillStyle = 'rgba(16,19,27,0.86)'; roundRect(x, W - w - 12, 10, w, 30, 15); x.fill();
+    text(x, label, W - 12 - w / 2, 25, 15, 800, tuneColor(cur.cents), 'center');
+  } else if (mode === 'idle') hint(x, 'Your singing paints here as a pitch map');
 }
 
 /* ---------- 2. Chords ---------- */
@@ -1211,7 +1312,7 @@ function roundRect(x, rx, ry, rw, rh, rr) {
 }
 
 /* ---------- Loop ---------- */
-const RENDER = [drawTrace, drawChords, drawStrings, drawNeedle];
+const RENDER = [drawTrace, drawSpectrum, drawChords, drawStrings, drawNeedle];
 let lastT = 0, lastSpoken = 0, frameNow = 0;
 function frame(t) {
   requestAnimationFrame(frame);
@@ -1228,6 +1329,7 @@ function frame(t) {
     }
     analyseFrame(t);
     pushTrace(dt);
+    pushSpec(dt);
     pushFall();
     if (prac.state === 'rec') practiceFrame(t);
   } else { live = null; held = null; voice = null; chromaAvg.fill(0); strength = 0; if (prac.state === 'rec') finishPractice(); }
@@ -2203,7 +2305,7 @@ window.prism = {
 };
 new ResizeObserver(resize).observe(panels[0]);
 resize();
-try { const sv = localStorage.getItem('prism.tab') || 'Trace', t = TABS.indexOf(sv) >= 0 ? TABS.indexOf(sv) : [0, 1, 0, 2, 3][parseInt(sv, 10)] || 0; if (t > 0) { current = clamp(t, 0, TABS.length - 1); setTab(current, false); requestAnimationFrame(() => { track.scrollLeft = current * track.clientWidth; }); } } catch (e) {}
+try { const sv = localStorage.getItem('prism.tab') || 'Trace', t = TABS.indexOf(sv) >= 0 ? TABS.indexOf(sv) : [0, 2, 0, 3, 4][parseInt(sv, 10)] || 0; if (t > 0) { current = clamp(t, 0, TABS.length - 1); setTab(current, false); requestAnimationFrame(() => { track.scrollLeft = current * track.clientWidth; }); } } catch (e) {}
 syncForm();
 setMode('idle');
 try { setSection(localStorage.getItem('prism.section') || 'tune'); } catch (e) { setSection('tune'); }
