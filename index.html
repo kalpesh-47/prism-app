@@ -476,6 +476,14 @@ nav.sections {
         </select>
       </label>
       <p class="hint">Trace follows the strongest voice in this range. Pick yours to keep bass lines out of the trace.</p>
+      <label class="row"><span>Spectrum time</span>
+        <select id="setSpecSec">
+          <option value="5">5 s on screen</option><option value="10">10 s on screen</option>
+          <option value="15">15 s on screen</option><option value="20">20 s on screen</option>
+          <option value="30">30 s on screen</option>
+        </select>
+      </label>
+      <p class="hint">How much singing fits across the Spectrum screen. More seconds squeeze each note narrower.</p>
       <label class="row"><span>Test tone</span><select id="setTest"></select></label>
       <div class="row"><span></span><button class="btn" type="button" id="playTest">Play test tone</button></div>
     </section>
@@ -546,7 +554,7 @@ const TABS = ['Trace', 'Spectrum', 'Chords', 'Strings', 'Needle'];
 
 /* ---------- Settings ---------- */
 const DEFAULTS = { a4: 440, instrument: 'guitar', customNotes: 'E2 A2 D3 G3 B3 E4', temperament: 'equal', key: 0,
-  customTemp: '0 0 0 0 0 0 0 0 0 0 0 0', names: 'sharp', tol: 5, gate: -58, test: 'a4', voice: 'auto' };
+  customTemp: '0 0 0 0 0 0 0 0 0 0 0 0', names: 'sharp', tol: 5, gate: -58, test: 'a4', voice: 'auto', specSec: 10 };
 let S = loadSettings();
 function loadSettings() {
   try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('prism.settings') || '{}')); }
@@ -1024,7 +1032,7 @@ function buildSpec() {
 function pushSpec(dt) {
   if (!spRows) return;
   const lw = spLayer.width, lh = spLayer.height;
-  spScroll += lw / TRACE_SECONDS * dt;
+  spScroll += lw / (S.specSec || 10) * dt;
   const step = Math.floor(spScroll);
   spScroll -= step;
   if (step <= 0) return;
@@ -1455,7 +1463,7 @@ function syncForm() {
   el('setInstrument').value = S.instrument; el('setCustomNotes').value = S.customNotes;
   el('setA4').value = S.a4; el('setTemp').value = S.temperament; el('setKey').value = String(S.key);
   el('setCustomTemp').value = S.customTemp; el('setNames').value = S.names; el('setTol').value = String(S.tol);
-  el('setGate').value = S.gate; el('gateValue').textContent = `${S.gate} dB`; el('setTest').value = S.test; el('setVoice').value = S.voice;
+  el('setGate').value = S.gate; el('gateValue').textContent = `${S.gate} dB`; el('setTest').value = S.test; el('setVoice').value = S.voice; el('setSpecSec').value = S.specSec;
   el('customNotesRow').hidden = el('customNotesHint').hidden = S.instrument !== 'custom';
   el('customTempRow').hidden = S.temperament !== 'custom';
   el('sargamHint').hidden = S.names !== 'sargam';
@@ -1473,6 +1481,7 @@ el('setTol').addEventListener('change', e => { S.tol = parseFloat(e.target.value
 el('setGate').addEventListener('input', e => { S.gate = parseInt(e.target.value, 10); el('gateValue').textContent = `${S.gate} dB`; saveSettings(); });
 el('setTest').addEventListener('change', e => { S.test = e.target.value; saveSettings(); });
 el('setVoice').addEventListener('change', e => { S.voice = e.target.value; voice = null; saveSettings(); });
+el('setSpecSec').addEventListener('change', e => { S.specSec = +e.target.value; saveSettings(); });
 el('playTest').addEventListener('click', () => { startTest(S.test); closeSheet(); });
 el('resetSettings').addEventListener('click', () => { S = Object.assign({}, DEFAULTS); changed(); });
 function openSheet() { syncForm(); sheet.hidden = false; el('closeSheet').focus(); }
